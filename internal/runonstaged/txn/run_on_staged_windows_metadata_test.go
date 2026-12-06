@@ -128,15 +128,17 @@ func TestValidateWorktreePathsReportsNonMissingStatFailures(t *testing.T) {
 
 func TestIndexUpdatePipesReportSetupFailures(t *testing.T) {
 	t.Parallel()
-	if _, _, err := indexUpdatePipes(&exec.Cmd{Stdin: strings.NewReader("")}); err == nil {
-		t.Fatal("indexUpdatePipes accepted a command with stdin already set")
-	}
-	input, trace, err := indexUpdatePipes(&exec.Cmd{Stderr: io.Discard})
-	if err == nil {
-		t.Fatal("indexUpdatePipes accepted a command with stderr already set")
-	}
-	if input != nil || trace != nil {
-		t.Fatal("indexUpdatePipes returned a pipe after a setup failure")
+	for _, tc := range []struct {
+		cmd  *exec.Cmd
+		want string
+	}{
+		{cmd: &exec.Cmd{Stdin: strings.NewReader("")}, want: "Stdin"},
+		{cmd: &exec.Cmd{Stderr: io.Discard}, want: "Stderr"},
+	} {
+		err := (&Transaction{}).runComparedIndexUpdate(t.Context(), tc.cmd, nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("runComparedIndexUpdate error = %v, want a %s setup failure", err, tc.want)
+		}
 	}
 }
 

@@ -31,6 +31,10 @@ func (t *Transaction) compareAndUpdateIndex(ctx context.Context, compare func(co
 	cmd.Dir = t.Root
 	cmd.Env = append(cmd.Environ(), "GIT_DIR="+t.Repo.GitDir, "GIT_WORK_TREE="+t.Root, "GIT_INDEX_FILE="+t.IndexPath,
 		"GIT_TERMINAL_PROMPT=0", "GIT_TRACE2_EVENT=1", "GIT_TRACE2_EVENT_NESTING=10")
+	return t.runComparedIndexUpdate(ctx, cmd, compare)
+}
+
+func (t *Transaction) runComparedIndexUpdate(ctx context.Context, cmd *exec.Cmd, compare func(context.Context) ([]IndexEntry, error)) error {
 	input, trace, err := indexUpdatePipes(cmd)
 	if err != nil {
 		return err
