@@ -12,6 +12,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,10 +77,11 @@ func TestBeginRejectsResolvedMetadataEscape(t *testing.T) {
 func TestPrepareGitEvidenceFailures(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
-		name    string
-		install func(t *testing.T)
-		want    string
-		recover bool
+		name        string
+		install     func(t *testing.T)
+		want        string
+		recover     bool
+		skipWindows string
 	}{
 		{
 			name: "worktree snapshot",
@@ -95,6 +97,10 @@ func TestPrepareGitEvidenceFailures(t *testing.T) {
 			},
 			want:    "core.filemode is not a boolean",
 			recover: true,
+			// Native Windows never queries Git for core.filemode, so Prepare has no
+			// mode probe to fail. The Unix rule is asserted through the
+			// fileModeRespectedFor seam instead of claiming this path runs here.
+			skipWindows: "native Windows does not query core.filemode",
 		},
 		{
 			name: "index object IDs",
@@ -106,6 +112,9 @@ func TestPrepareGitEvidenceFailures(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.skipWindows != "" && runtime.GOOS == "windows" {
+				t.Skip(tc.skipWindows)
+			}
 			root, repo := testRepo(t)
 			writeTestFile(t, root, "a.txt", "original\n")
 			stage(t, repo, "a.txt")
@@ -301,12 +310,12 @@ func TestRollbackEvidenceFailures(t *testing.T) {
 		{
 			name: "protected read after restore",
 			install: func(t *testing.T, root string, tx *Transaction) {
-				indexPath := tx.IndexPath
-				t.Cleanup(func() { _ = os.Chmod(indexPath, 0o644) })
-				fakeGitAt(t, "chmod-at", fakeGitCommand("hash-object"), 3, map[string]string{
-					fakeGitChmodEnv:     "000",
-					fakeGitChmodPathEnv: indexPath,
-				})
+				// Replace the effective index with an empty directory while the final
+				// protected ref probe runs, after the first protected check and the
+				// restore snapshot succeeded but before the final direct index read.
+				// That read then fails on every platform; POSIX chmod 000 is not
+				// enforced on Windows.
+				fakeGitAt(t, "obstruct-at", fakeGitCommand("symbolic-ref", "--quiet", "HEAD"), 2, nil)
 			},
 			want: "",
 		},
@@ -329,7 +338,9 @@ func TestRollbackEvidenceFailures(t *testing.T) {
 				if got := indexSnapshot(t, tx); got != indexBefore {
 					t.Fatalf("rollback failure changed the effective index: %s -> %s", indexBefore, got)
 				}
-			} else if err := os.Chmod(tx.IndexPath, 0o644); err != nil {
+			} else if err := os.RemoveAll(tx.IndexPath); err != nil {
+				// The obstructing directory replaced the effective index, so drop it
+				// before the fixture is removed.
 				t.Fatal(err)
 			}
 			if got := fileSHA(t, tx.backupPath); got != backupBefore {

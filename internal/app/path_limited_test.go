@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,7 @@ func TestDualInstalledHooksReconcileActualPathLimitedCommit(t *testing.T) {
 	if err := os.Unsetenv("GIT_INDEX_FILE"); err != nil {
 		t.Fatal(err)
 	}
+
 	t.Setenv("OUTGIT_SKIP_HOOKS", "")
 	t.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, kind := range []string{"real_path_limited", "alternate_path_limited"} {
@@ -70,16 +72,15 @@ func TestDualInstalledHooksReconcileActualPathLimitedCommit(t *testing.T) {
 			git("add", "--", "a.txt", "b.txt")
 			git("update-index", "--assume-unchanged", "b.txt")
 			unrelated := git("ls-files", "-v", "-s", "--", "b.txt")
-			writeConfig(t, root, `version: 1
+			writeConfig(t, root, fmt.Sprintf(`version: 1
 hooks:
   pre-commit: [[outgit, run-on-staged]]
 run-on-staged:
   tasks:
     - name: format
       include: ["*.txt"]
-      commands: [[sh, format.sh, "{files}"]]
-`)
-			writeRepoFile(t, root, "format.sh", "printf '%s\\n' \"$GIT_INDEX_FILE\" \"$@\" > hook-observed\nprintf 'formatted a\\n' > \"$1\"\n")
+      commands: [%s]
+`, pathLimitedHelperCommand(t, "format-observed", "{files}")))
 			store := hooks.Store{Repo: &repo}
 			if _, err := store.Install(t.Context(), []string{"pre-commit"}, binary); err != nil {
 				t.Fatal(err)

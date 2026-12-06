@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ func TestRecoverAfterCommitMessageHookRejectsPathLimitedCommit(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/outgit").CombinedOutput(); err != nil {
 		t.Fatalf("build outgit: %v\n%s", err, out)
 	}
+
 	t.Setenv("OUTGIT_SKIP_HOOKS", "0")
 	t.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for _, alternate := range []bool{false, true} {
@@ -72,18 +74,16 @@ func TestRecoverAfterCommitMessageHookRejectsPathLimitedCommit(t *testing.T) {
 			writeRepoFile(t, root, "a.txt", "unformatted\n")
 			writeRepoFile(t, root, "b.txt", "unrelated staging\n")
 			run(0, "git", "add", "a.txt", "b.txt")
-			writeConfig(t, root, `version: 1
+			writeConfig(t, root, fmt.Sprintf(`version: 1
 hooks:
   pre-commit: [[outgit, run-on-staged]]
-  commit-msg: [[sh, reject.sh]]
+  commit-msg: [%s]
 run-on-staged:
   tasks:
     - name: format
       include: ["*.txt"]
-      commands: [[sh, format.sh, "{files}"]]
-`)
-			writeRepoFile(t, root, "reject.sh", "echo rejected-message >&2\nexit 7\n")
-			writeRepoFile(t, root, "format.sh", "printf 'formatted\\n' > \"$1\"\n")
+      commands: [%s]
+`, pathLimitedHelperCommand(t, "reject"), pathLimitedHelperCommand(t, "format", "{files}")))
 			run(0, binary, "hooks", "install", "pre-commit", "commit-msg")
 			run(0, binary, "hooks", "install", "--companion", "post-commit")
 			out := run(1, "git", "commit", "-m", "aborted", "--", "a.txt")

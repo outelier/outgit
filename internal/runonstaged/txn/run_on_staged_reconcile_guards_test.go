@@ -641,15 +641,15 @@ func TestSnapshotWorktreeReportsUnreadableMatchedPath(t *testing.T) {
 }
 
 func TestFileModeRespectedRejectsNonBooleanValue(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows never carries a meaningful executable bit")
-	}
 	ctx := context.Background()
 	txn, _ := startReconcileTransaction(t, "filemode-nonboolean")
 	installFakeGit(t, "nonboolean", fakeGitCommand("core.filemode"), nil)
 
+	// The Unix rule is exercised through the platform seam so it runs on every
+	// host; the caller's native Windows short-circuit never queries Git for
+	// core.filemode.
 	requireRecovery(t, func() error {
-		_, err := txn.fileModeRespected(ctx)
+		_, err := txn.fileModeRespectedFor(ctx, "linux")
 		return err
 	}(), "not a boolean")
 }

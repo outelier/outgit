@@ -948,13 +948,12 @@ func TestTransactionEvidenceFailures(t *testing.T) {
 			t.Fatal("verifyUnrelatedIndex accepted a directory as the effective index")
 		}
 
-		// A backup below a regular file cannot be inspected at all.
-		blocker := filepath.Join(t.TempDir(), "file")
-		if err := os.WriteFile(blocker, []byte("x\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		// A backup path that cannot be inspected at all is a recovery refusal. An
+		// embedded NUL is rejected by Lstat on every platform, whereas a path below
+		// a regular file is reported as not-existing on Windows (ENOTDIR maps to
+		// ENOENT there), which would take the missing branch instead.
 		original := tx.backupPath
-		tx.backupPath = filepath.Join(blocker, "index.backup")
+		tx.backupPath = filepath.Join(t.TempDir(), "index\x00.backup")
 		requireRecovery(t, tx.verifyIndexBackup(), "cannot be inspected")
 		tx.backupPath = original
 	})
