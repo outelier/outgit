@@ -185,6 +185,7 @@ func buildPostCommitFixture(t *testing.T, root string, repo gitx.Repository) pos
 }
 
 func TestCompanionRejectsSameTreeOnUnexpectedHistory(t *testing.T) {
+	t.Parallel()
 	f := newPostCommitFixture(t)
 	foreign := strings.TrimSpace(string(runGit(t, f.Repo, "commit-tree", "-p", f.Commit, "-m", "different history", f.Tree)))
 	runGit(t, f.Repo, "update-ref", "refs/heads/"+f.Branch, foreign, f.Commit)
@@ -249,6 +250,7 @@ func requirePostCommitJournalRemoved(t *testing.T, fixture postCommitFixture) {
 // with guidance before any destination byte changes and without assuming a real
 // or alternate index.
 func TestPostCommitExportResolution(t *testing.T) {
+	t.Parallel()
 	t.Run("relative", func(t *testing.T) {
 		fixture := newPostCommitFixture(t)
 		want := fixture.Repo.IndexPath
@@ -345,6 +347,7 @@ func TestPostCommitExportResolution(t *testing.T) {
 }
 
 func TestCompanionRequiresPostCommitIndexExport(t *testing.T) {
+	t.Parallel()
 	fixture := newPostCommitFixture(t)
 	beforeIndex := fileBytes(t, fixture.Destination)
 	beforeJournal := fileBytes(t, fixture.JournalPath)
@@ -365,6 +368,7 @@ func TestCompanionRequiresPostCommitIndexExport(t *testing.T) {
 }
 
 func TestCompanionRestagesKnownUnformattedPreTaskToVerifiedHead(t *testing.T) {
+	t.Parallel()
 	fixture := newPostCommitFixture(t)
 	unrelatedBefore := indexOID(t, fixture.Repo, postCommitUnrelated)
 
@@ -400,6 +404,7 @@ func TestCompanionRestagesKnownUnformattedPreTaskToVerifiedHead(t *testing.T) {
 }
 
 func TestCompanionNoWriteWhenDestinationAlreadyFormatted(t *testing.T) {
+	t.Parallel()
 	fixture := newPostCommitFixture(t)
 	runGit(t, fixture.Repo, "update-index", "--add", "--cacheinfo", "100644,"+fixture.Formatted+","+postCommitPath)
 	beforeIndex := fileBytes(t, fixture.Destination)
@@ -418,6 +423,7 @@ func TestCompanionNoWriteWhenDestinationAlreadyFormatted(t *testing.T) {
 }
 
 func TestCompanionRefusesUnexpectedDestinationEntry(t *testing.T) {
+	t.Parallel()
 	t.Run("oid", func(t *testing.T) {
 		fixture := newPostCommitFixture(t)
 		writeTestFile(t, fixture.Root, "unexpected.txt", "unexpected\n")
@@ -457,6 +463,7 @@ func TestCompanionRefusesUnexpectedDestinationEntry(t *testing.T) {
 }
 
 func TestCompanionPreservesUnrelatedStagingAndNeverWritesIndexLock(t *testing.T) {
+	t.Parallel()
 	t.Run("unrelated_flags", func(t *testing.T) {
 		fixture := newPostCommitFixture(t)
 		runGit(t, fixture.Repo, "update-index", "--assume-unchanged", "--", postCommitUnrelated)
@@ -506,6 +513,7 @@ func TestCompanionPreservesUnrelatedStagingAndNeverWritesIndexLock(t *testing.T)
 // handoff cannot be replaced by starting another transaction; the journal and
 // destination stay byte-identical until the companion or recovery reconciles it.
 func TestAwaitingPostCommitJournalBlocksFreshTransaction(t *testing.T) {
+	t.Parallel()
 	fixture := newPostCommitFixture(t)
 	beforeJournal := fileBytes(t, fixture.JournalPath)
 	beforeIndex := fileBytes(t, fixture.Destination)

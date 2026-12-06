@@ -22,6 +22,7 @@ import (
 )
 
 func TestCheckpointEntriesKeepsValidAndExplicitDeletion(t *testing.T) {
+	t.Parallel()
 	oid := strings.Repeat("a", 40)
 	cp := Checkpoint{
 		OIDs: map[string]string{
@@ -55,6 +56,7 @@ func TestCheckpointEntriesKeepsValidAndExplicitDeletion(t *testing.T) {
 }
 
 func TestCheckpointEntriesRejectsInvalidJournalEntries(t *testing.T) {
+	t.Parallel()
 	valid := strings.Repeat("c", 40)
 	cases := []struct {
 		name string
@@ -327,6 +329,7 @@ func awaitTransaction(t *testing.T) (*Transaction, string, gitx.Repository) {
 }
 
 func TestAwaitPostCommitCapturesVerifiedTree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	tx, journalPath, repo := awaitTransaction(t)
 
@@ -690,6 +693,7 @@ func testRestageTemporaryCommitIndexModes(t *testing.T, failure bool) {
 }
 
 func TestTemporaryCommitPathRequiresGitDir(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 	if !temporaryCommitPath(repo, filepath.Join(repo.GitDir, "next-index-42.lock")) {
 		t.Fatal("temporaryCommitPath rejected Git's temporary commit index")
@@ -703,6 +707,7 @@ func TestTemporaryCommitPathRequiresGitDir(t *testing.T) {
 }
 
 func TestSameIndexLocationComparesDirectoryAndName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if !sameIndexLocation(filepath.Join(dir, "index"), filepath.Join(dir, "index")) {
 		t.Fatal("sameIndexLocation rejected identical locations")

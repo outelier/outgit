@@ -176,8 +176,9 @@ func (m fakeGitMatcher) matches(args []string) bool {
 }
 
 // installFakeGit prepends the re-executed fixture to PATH. mode selects the
-// injected outcome; env adds fixture-only variables. Tests are not parallel and
-// t.Setenv restores PATH and every variable at the end of the test.
+// injected outcome; env adds fixture-only variables. Tests that call this helper
+// stay sequential because Setenv affects the whole process; t.Setenv restores
+// PATH and every variable at the end of the test.
 func installFakeGit(t *testing.T, mode string, matcher fakeGitMatcher, env map[string]string) {
 	t.Helper()
 	if fakeGitSetupErr != nil {
@@ -619,6 +620,7 @@ func TestPrepareCandidatesRefusesCorruptPrivatePostimage(t *testing.T) {
 }
 
 func TestSnapshotWorktreeReportsUnreadableMatchedPath(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not enforce POSIX directory permissions")
 	}
@@ -796,6 +798,7 @@ func TestRestoreBlobRefusesFailedPublication(t *testing.T) {
 }
 
 func TestRestoreBlobRefusesUnpreparedDestination(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not enforce POSIX directory permissions")
 	}
@@ -844,6 +847,7 @@ func TestRestoreBlobRefusesUnpreparedDestination(t *testing.T) {
 }
 
 func TestRestoreOriginalWorktreeRejectsInvalidPermissionRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, root := startReconcileTransaction(t, "restore-original-permission-record")
 	writeTestFile(t, root, "a.txt", "original\n")

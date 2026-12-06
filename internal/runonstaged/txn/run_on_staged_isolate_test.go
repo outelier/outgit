@@ -14,6 +14,7 @@ import (
 )
 
 func TestIsolateDoesNotPublishUnstagedBlob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	paths := []string{"a.txt"}

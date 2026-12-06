@@ -171,7 +171,7 @@ func TestExcludeWinsAndCwdRendersRelativeFiles(t *testing.T) {
 		Cwd:      "dir",
 		Commands: [][]string{{"tool", "{files}"}},
 	}
-	plan := testPlan(t, root, []string{"dir/a.go", "dir/skip.go", "dir/sub/b.go", "top.go"}, nil, "linux", task)
+	plan := testPlan(t, root, []string{"dir/a.go", "dir/skip.go", "dir/sub/b.go", "top.go"}, nil, runtime.GOOS, task)
 	if want := []string{"dir/a.go", "dir/sub/b.go"}; !reflect.DeepEqual(keys(plan.Tasks[0].Matched), want) {
 		t.Fatalf("matched = %q", keys(plan.Tasks[0].Matched))
 	}
@@ -194,13 +194,13 @@ func TestExcludeWinsAndCwdRendersRelativeFiles(t *testing.T) {
 func TestBuildPlanResolvesCwdFromGitRootNotNestedCwd(t *testing.T) {
 	root := t.TempDir()
 	task := config.RunOnStagedTask{Name: "web", Include: []string{"**/*.ts"}, Cwd: "web", Commands: [][]string{{"tool", "{files}"}}}
-	plan := testPlan(t, root, []string{"web/a.ts"}, nil, "linux", task)
+	plan := testPlan(t, root, []string{"web/a.ts"}, nil, runtime.GOOS, task)
 	want := filepath.ToSlash(filepath.Join(effectiveRoot(t, root), "web"))
 	if plan.Tasks[0].Cwd != want {
 		t.Fatalf("cwd = %q, want %q", plan.Tasks[0].Cwd, want)
 	}
 	rootTask := config.RunOnStagedTask{Name: "root", Include: []string{"**/*.ts"}, Commands: [][]string{{"tool"}}}
-	plan = testPlan(t, root, []string{"web/a.ts"}, nil, "linux", rootTask)
+	plan = testPlan(t, root, []string{"web/a.ts"}, nil, runtime.GOOS, rootTask)
 	if plan.Tasks[0].Cwd != filepath.ToSlash(effectiveRoot(t, root)) {
 		t.Fatalf("root cwd = %q, want %q", plan.Tasks[0].Cwd, effectiveRoot(t, root))
 	}
@@ -315,7 +315,7 @@ func TestInTreeSymlinkCwdUsesPhysicalDirectory(t *testing.T) {
 		t.Skipf("symlinks are unavailable: %v", err)
 	}
 	task := config.RunOnStagedTask{Name: "alias", Include: []string{"real/*"}, Cwd: "alias", Commands: [][]string{{"tool", "{files}"}}}
-	plan := testPlan(t, root, []string{"real/a.go"}, nil, "linux", task)
+	plan := testPlan(t, root, []string{"real/a.go"}, nil, runtime.GOOS, task)
 	if want := filepath.ToSlash(filepath.Join(effectiveRoot(t, root), "real")); plan.Tasks[0].Cwd != want {
 		t.Fatalf("cwd = %q, want %q", plan.Tasks[0].Cwd, want)
 	}
@@ -349,7 +349,7 @@ func TestResolveTaskCwdRejectsUnsafeInputs(t *testing.T) {
 			t.Fatalf("cwd %q was accepted", cwd)
 		}
 	}
-	if missing, err := resolveTaskCwd(effectiveRoot(t, root), "missing", "linux"); err != nil || missing != filepath.ToSlash(filepath.Join(effectiveRoot(t, root), "missing")) {
+	if missing, err := resolveTaskCwd(effectiveRoot(t, root), "missing", runtime.GOOS); err != nil || missing != filepath.ToSlash(filepath.Join(effectiveRoot(t, root), "missing")) {
 		t.Fatalf("missing cwd = %q, %v", missing, err)
 	}
 	missingRoot := config.Config{RunOnStaged: config.RunOnStaged{Tasks: []config.RunOnStagedTask{{

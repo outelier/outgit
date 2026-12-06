@@ -176,6 +176,7 @@ func observedTaskTransaction(t *testing.T, id string) (*Transaction, func()) {
 }
 
 func TestAdmissionReportsFilesystemRefusals(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 
 	t.Run("missing git directory", func(t *testing.T) {
@@ -202,11 +203,9 @@ func TestAdmissionReportsFilesystemRefusals(t *testing.T) {
 	})
 
 	t.Run("transaction root read failure", func(t *testing.T) {
-		notADirectory := filepath.Join(t.TempDir(), "file")
-		if err := os.WriteFile(notADirectory, []byte("x\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		requireRecovery(t, refuseStrandedTransactions(notADirectory), "read transaction directory")
+		// A path containing a NUL byte is rejected by every platform, unlike a
+		// regular file or an over-long component, whose error differs per platform.
+		requireRecovery(t, refuseStrandedTransactions("outgit\x00run-on-staged"), "read transaction directory")
 	})
 
 	t.Run("transaction root empty", func(t *testing.T) {
@@ -217,6 +216,7 @@ func TestAdmissionReportsFilesystemRefusals(t *testing.T) {
 }
 
 func TestBeginRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("unavailable git metadata revision", func(t *testing.T) {
@@ -377,6 +377,7 @@ func TestBeginRefusals(t *testing.T) {
 }
 
 func TestBeginSupportsDetachedHead(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -395,6 +396,7 @@ func TestBeginSupportsDetachedHead(t *testing.T) {
 }
 
 func TestPrepareRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("invalid matched path", func(t *testing.T) {
@@ -541,6 +543,7 @@ func TestPrepareRefusals(t *testing.T) {
 }
 
 func TestIsolateUnstagedRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("index drift", func(t *testing.T) {
@@ -595,6 +598,7 @@ func TestIsolateUnstagedRefusals(t *testing.T) {
 }
 
 func TestStartTasksRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("phase", func(t *testing.T) {
@@ -616,6 +620,7 @@ func TestStartTasksRefusals(t *testing.T) {
 }
 
 func TestRestageRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("protected drift", func(t *testing.T) {
@@ -741,6 +746,7 @@ func TestRestageRefusals(t *testing.T) {
 // expected and actual snapshots, so Restage's earlier backup validation does not
 // hide these branches.
 func TestVerifyUnrelatedIndexRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("unreadable backup", func(t *testing.T) {
@@ -770,6 +776,7 @@ func TestVerifyUnrelatedIndexRefusals(t *testing.T) {
 }
 
 func TestRestoreUnstagedRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("protected drift", func(t *testing.T) {
@@ -819,6 +826,7 @@ func TestRestoreUnstagedRefusals(t *testing.T) {
 }
 
 func TestVerifyReportsWorktreeDrift(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, tx := runningTransaction(t, "verify-worktree-drift")
 	if err := tx.Restage(ctx, phaseMatched); err != nil {
@@ -833,6 +841,7 @@ func TestVerifyReportsWorktreeDrift(t *testing.T) {
 }
 
 func TestCommitCleanupFailureRetainsEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, repo, tx := phaseVerified(t, "commit-cleanup-failure")
 	blockTransactionCleanup(t, tx.Dir)
@@ -852,6 +861,7 @@ func TestCommitCleanupFailureRetainsEvidence(t *testing.T) {
 }
 
 func TestRollbackRefusals(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("worktree drift", func(t *testing.T) {
@@ -904,6 +914,7 @@ func TestRollbackRefusals(t *testing.T) {
 }
 
 func TestTransactionEvidenceFailures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("invalid matched set", func(t *testing.T) {
@@ -993,6 +1004,7 @@ func TestTransactionEvidenceFailures(t *testing.T) {
 }
 
 func TestObserveTasksReportsUnreadableWorktree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, _, tx := phasePrepared(t, "observe-unreadable-worktree")
 	if err := tx.StartTasks(ctx); err != nil {
@@ -1011,6 +1023,7 @@ func TestObserveTasksReportsUnreadableWorktree(t *testing.T) {
 }
 
 func TestCheckProtectedReportsUnreadableEvidence(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("index", func(t *testing.T) {
@@ -1037,6 +1050,7 @@ func TestCheckProtectedReportsUnreadableEvidence(t *testing.T) {
 }
 
 func TestCleanupFailures(t *testing.T) {
+	t.Parallel()
 	t.Run("sync failure", func(t *testing.T) {
 		_, _, tx := phasePrepared(t, "cleanup-sync-failure")
 		txnParent := filepath.Join(t.TempDir(), "txn")

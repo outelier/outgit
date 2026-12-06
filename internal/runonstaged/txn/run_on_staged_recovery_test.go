@@ -25,6 +25,9 @@ func TestRecoverNoopWithoutJournal(t *testing.T) {
 	}
 }
 
+// Tests that close a transaction and then reopen its journal lease stay
+// sequential: under parallel test load the immediate reopen can transiently
+// observe the just-closed lease as held while other tests fork Git subprocesses.
 func interruptedRestage(t *testing.T) (string, gitx.Repository, *Transaction) {
 	t.Helper()
 	return interruptedRestageWithFlags(t, false)

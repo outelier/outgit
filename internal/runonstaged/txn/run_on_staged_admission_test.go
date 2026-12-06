@@ -34,6 +34,7 @@ func metadataRoots(t *testing.T, repo gitx.Repository) (string, string) {
 }
 
 func TestBeginRefusesRunOnStagedSymlinkWithoutMutation(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	_, repo := testRepo(t)
 	runOnStagedRoot, _ := metadataRoots(t, repo)
@@ -74,6 +75,7 @@ func TestBeginRefusesRunOnStagedSymlinkWithoutMutation(t *testing.T) {
 }
 
 func TestBeginRefusesTxnSymlinkWithoutMutation(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	_, repo := testRepo(t)
 	runOnStagedRoot, txnRoot := metadataRoots(t, repo)
@@ -121,6 +123,7 @@ func TestBeginRefusesTxnSymlinkWithoutMutation(t *testing.T) {
 }
 
 func TestBeginRefusesStrandedTransactionWithDifferentRunID(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 	runOnStagedRoot, txnRoot := metadataRoots(t, repo)
 	stranded := filepath.Join(txnRoot, "previous-run")
@@ -159,6 +162,7 @@ func TestBeginRefusesStrandedTransactionWithDifferentRunID(t *testing.T) {
 }
 
 func TestBeginRefusesNonDirectoryMetadata(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 	runOnStagedRoot, _ := metadataRoots(t, repo)
 	if err := os.WriteFile(runOnStagedRoot, []byte("not a directory\n"), 0o600); err != nil {
@@ -174,6 +178,7 @@ func TestBeginRefusesNonDirectoryMetadata(t *testing.T) {
 }
 
 func TestAdmitMetadataLayoutRejectsEscape(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 	if err := admitMetadataLayout(repo, t.TempDir()); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatalf("admitMetadataLayout(escape) = %v, want ErrRecoveryRequired", err)
@@ -181,6 +186,7 @@ func TestAdmitMetadataLayoutRejectsEscape(t *testing.T) {
 }
 
 func TestAdmitMetadataLayoutAllowsPhysicalGitDirAlias(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	_, repo := testRepo(t)
 	alias := filepath.Join(t.TempDir(), "git-alias")
@@ -199,6 +205,7 @@ func TestAdmitMetadataLayoutAllowsPhysicalGitDirAlias(t *testing.T) {
 }
 
 func TestObserveTasksRefusesInTreeParentRedirect(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	ctx := context.Background()
 	root, repo := testRepo(t)

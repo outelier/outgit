@@ -11,6 +11,7 @@ import (
 )
 
 func TestParseIndexEntriesAcceptsFullSHA1AndSHA256(t *testing.T) {
+	t.Parallel()
 	sha1 := strings.Repeat("0123456789abcdef", 2) + "01234567"
 	sha256 := strings.Repeat("0123456789abcdef", 4)
 	if len(sha1) != 40 || len(sha256) != 64 {
@@ -34,6 +35,7 @@ func TestParseIndexEntriesAcceptsFullSHA1AndSHA256(t *testing.T) {
 }
 
 func TestParseIndexEntriesRejectsMalformedObjectIDs(t *testing.T) {
+	t.Parallel()
 	sha1 := strings.Repeat("a", 40)
 	sha256 := strings.Repeat("b", 64)
 	cases := []struct {
@@ -67,6 +69,7 @@ func TestParseIndexEntriesRejectsMalformedObjectIDs(t *testing.T) {
 }
 
 func TestParseIndexEntriesRejectsMalformedStageAndPath(t *testing.T) {
+	t.Parallel()
 	sha1 := strings.Repeat("a", 40)
 	cases := []struct {
 		name   string

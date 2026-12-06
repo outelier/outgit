@@ -113,6 +113,7 @@ func TestMatchedIndexEntriesRejectsDuplicateStageZeroRecords(t *testing.T) {
 }
 
 func TestGitReadBarrierRequiresCompletedReadOfDestination(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "index")
 	for _, trace := range []string{
 		"non-JSON diagnostic\n",

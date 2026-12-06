@@ -346,6 +346,7 @@ func TestRollbackEvidenceFailures(t *testing.T) {
 // classifier. A missing ref is the only unborn outcome; cancellation and every
 // other failure surface instead of being guessed away.
 func TestHeadRefLookupClassification(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		err     error
@@ -382,6 +383,7 @@ func TestHeadRefLookupClassification(t *testing.T) {
 // TestDetachedHeadClassification covers the symbolic-ref classifier: only exit 1
 // is a detached HEAD, and any non-exit error must not be mistaken for one.
 func TestDetachedHeadClassification(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		err      error
@@ -449,6 +451,7 @@ func TestHeadIsUnbornBranches(t *testing.T) {
 // makes `show-ref --exists` report a lookup error is surfaced from Begin with
 // its Git cause instead of being treated as unborn.
 func TestBeginSurfacesBrokenHeadRefLookup(t *testing.T) {
+	t.Parallel()
 	root, repo := committedRepository(t)
 	writeRefFile(t, currentBranchRefPath(t, repo), "corrupt ref contents\n")
 	journal := journalPath(t, repo)
@@ -479,6 +482,7 @@ func TestBeginSurfacesBrokenHeadRefLookup(t *testing.T) {
 // failure: a relative Git-resolved path cannot be mapped under an absolute
 // physical anchor, so the second local-component operand is never evaluated.
 func TestMetadataRelativePathRejectsRelativeGitPath(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	_, err := metadataRelativePath(base, base, filepath.Join("relative", "path"))
 	requireRecovery(t, err, "escapes the physical Git directory")

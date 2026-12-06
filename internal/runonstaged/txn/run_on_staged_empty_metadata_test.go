@@ -19,6 +19,7 @@ import (
 // already-computed expected object IDs: no clean filter runs and no object is
 // staged between the expected computation and the refusal.
 func TestEmptyResultProofDoesNotRunCleanFilters(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the filter fixture uses a POSIX shell script")
 	}
@@ -90,6 +91,7 @@ func filterInvocations(t *testing.T, path string) int {
 // respected, so a worktree-only executable-bit change cannot mask an empty
 // content result.
 func TestEmptyResultProofUsesOriginalIndexModeWhenFilemodeIgnored(t *testing.T) {
+	t.Parallel()
 	requireFileMode(t)
 	ctx := context.Background()
 	root, repo := testRepo(t)
@@ -129,6 +131,7 @@ func TestEmptyResultProofUsesOriginalIndexModeWhenFilemodeIgnored(t *testing.T) 
 // TestEmptyResultProofMatchesLiteralPathnames proves HEAD lookup is literal:
 // a pathname with glob metacharacters must match itself, not another path.
 func TestEmptyResultProofMatchesLiteralPathnames(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	const name = "a[1].txt"
@@ -162,6 +165,7 @@ func TestEmptyResultProofMatchesLiteralPathnames(t *testing.T) {
 // whole-index: a second matched path that still differs from HEAD keeps the
 // result nonempty even when the first path returns to HEAD.
 func TestEmptyResultProofAllowsAnotherMatchedPathDifference(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base-a\n")
@@ -205,6 +209,7 @@ func TestEmptyResultProofAllowsAnotherMatchedPathDifference(t *testing.T) {
 // an unborn repository an unrelated staged addition keeps the result nonempty
 // even when the matched deletion is itself empty-to-HEAD.
 func TestEmptyResultProofAllowsUnbornDeletionWithAnotherStagedEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")

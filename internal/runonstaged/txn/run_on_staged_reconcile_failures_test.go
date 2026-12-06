@@ -48,6 +48,7 @@ func requirePrivateOriginal(t *testing.T, txn *Transaction, path string) string 
 }
 
 func TestRollbackRefusesUnavailablePrivateOriginal(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing", "corrupt"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
@@ -104,6 +105,7 @@ func TestRollbackRefusesUnavailablePrivateOriginal(t *testing.T) {
 }
 
 func TestRollbackRefusesInvalidPrivatePermission(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing", "invalid"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
@@ -150,6 +152,7 @@ func TestRollbackRefusesInvalidPrivatePermission(t *testing.T) {
 }
 
 func TestRestoreBlobRefusesUnsafeOrDriftedDestination(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 
@@ -245,6 +248,7 @@ func TestRestoreBlobRefusesUnsafeOrDriftedDestination(t *testing.T) {
 }
 
 func TestRestoreOriginalWorktreeSkipsExactFiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base a\n")
@@ -302,6 +306,7 @@ func TestRestoreOriginalWorktreeSkipsExactFiles(t *testing.T) {
 }
 
 func TestRestoreUnstagedRefusesUnavailablePrivateCandidate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	staged := "A\n"
@@ -364,6 +369,7 @@ func TestRestoreUnstagedRefusesUnavailablePrivateCandidate(t *testing.T) {
 }
 
 func TestSyncObjectRejectsInvalidPrivateObjectIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, repo := testRepo(t)
 	txn, err := Begin(ctx, repo, "invalid-private-object")
@@ -384,6 +390,7 @@ func TestSyncObjectRejectsInvalidPrivateObjectIDs(t *testing.T) {
 }
 
 func TestSnapshotRejectsUnsafeType(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -424,6 +431,7 @@ func TestSnapshotRejectsUnsafeType(t *testing.T) {
 }
 
 func TestCaptureOriginalsRejectsMissingOrChangedFingerprint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")

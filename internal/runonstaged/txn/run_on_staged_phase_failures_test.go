@@ -201,6 +201,7 @@ func TestPhaseClosedTransactionRejectsEveryOperation(t *testing.T) {
 }
 
 func TestPhaseAbortedTransactionRejectsEveryOperation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "original\n")
@@ -254,6 +255,7 @@ func TestPhaseAbortedTransactionRejectsEveryOperation(t *testing.T) {
 }
 
 func TestPhaseRejectsOperationsBeforeTheirPhase(t *testing.T) {
+	t.Parallel()
 	root, repo, tx := phasePrepared(t, "phase-order")
 	journalBefore := phaseJournalBytes(t, repo)
 	indexBefore := fileSHA(t, repo.IndexPath)
@@ -295,6 +297,7 @@ func TestPhaseRejectsOperationsBeforeTheirPhase(t *testing.T) {
 }
 
 func TestPhaseRestageRequiresObservedTasks(t *testing.T) {
+	t.Parallel()
 	root, repo, tx := phasePrepared(t, "phase-unobserved")
 	ctx := context.Background()
 	if err := tx.StartTasks(ctx); err != nil {
@@ -323,6 +326,7 @@ func TestPhaseRestageRequiresObservedTasks(t *testing.T) {
 }
 
 func TestPhaseMatchedSetChangeRejected(t *testing.T) {
+	t.Parallel()
 	t.Run("isolate", func(t *testing.T) {
 		root, repo, tx := phasePrepared(t, "phase-matched-isolate")
 		journalBefore := phaseJournalBytes(t, repo)
@@ -406,6 +410,7 @@ func TestPhaseMatchedSetChangeRejected(t *testing.T) {
 }
 
 func TestPhaseProtectedDriftRejectsCommitAndRetainsEvidence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		want  string
@@ -498,6 +503,7 @@ func TestPhaseProtectedDriftRejectsCommitAndRetainsEvidence(t *testing.T) {
 }
 
 func TestPhasePersistFailurePreservesEvidence(t *testing.T) {
+	t.Parallel()
 	t.Run("verify", func(t *testing.T) {
 		root, repo, tx := phasePrepared(t, "phase-persist-verify")
 		phaseReachRestoring(t, tx)

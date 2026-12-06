@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -29,6 +30,13 @@ func (t *Transaction) reconcileDir() string {
 func (t *Transaction) objectsDir() string {
 	return filepath.Join(t.reconcileDir(), "objects")
 }
+
+// privateGitDurability makes Git flush each loose object it writes through the
+// writable temporary it owns. Git publishes objects read-only, and Windows
+// rejects FlushFileBuffers on a read-only handle, so this request (a full fsync,
+// not the weaker platform default such as macOS writeout-only) is what keeps the
+// private snapshot durable there; the substrate re-verifies the artifact.
+var privateGitDurability = []string{"-c", "core.fsync=loose-object", "-c", "core.fsyncMethod=fsync"}
 
 // privateGit runs Git with an isolated object directory and without ambient
 // alternates. execx.Env cannot remove variables, so this helper builds a
@@ -51,7 +59,7 @@ func (t *Transaction) privateGit(ctx context.Context, in io.Reader, out io.Write
 		"GIT_OBJECT_DIRECTORY="+t.objectsDir(),
 		"GIT_TERMINAL_PROMPT=0",
 	)
-	command := exec.CommandContext(ctx, "git", argv...)
+	command := exec.CommandContext(ctx, "git", slices.Concat(privateGitDurability, argv)...)
 	command.Dir = t.Root
 	command.Env = env
 	command.Stdin = in
@@ -135,15 +143,16 @@ func (t *Transaction) writeBlobTo(ctx context.Context, oid, dest string) error {
 	return syncDir(filepath.Dir(dest))
 }
 
-// syncObject fsyncs a loose object in the transaction object directory and its
+// syncObject flushes a loose object in the transaction object directory and its
 // full ancestry below the journal so the authoritative snapshot is durable
-// before isolation.
+// before isolation. Git wrote the object read-only; flushFile records how each
+// platform keeps that data durable without reopening the artifact for writing.
 func (t *Transaction) syncObject(oid string) error {
 	if len(oid) < 3 {
 		return errors.New("invalid private object ID")
 	}
 	path := filepath.Join(t.objectsDir(), oid[:2], oid[2:])
-	if err := syncFile(path); err != nil {
+	if err := flushFile(runtime.GOOS, path); err != nil {
 		return err
 	}
 	return syncDirs([]string{filepath.Dir(path), t.objectsDir(), t.reconcileDir(), t.Dir, filepath.Dir(t.Dir)})

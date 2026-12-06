@@ -128,6 +128,7 @@ func requirePostCommitGuardPreserved(t *testing.T, f postCommitFixture, index, j
 }
 
 func TestPostCommitGuardAuthorizeRefusal(t *testing.T) {
+	t.Parallel()
 	f := newPostCommitFixture(t)
 	index := fileBytes(t, f.Destination)
 	journal := fileBytes(t, f.JournalPath)
@@ -143,6 +144,7 @@ func TestPostCommitGuardAuthorizeRefusal(t *testing.T) {
 }
 
 func TestPostCommitGuardRejectsUnreadableJournal(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		write    func(t *testing.T, f postCommitFixture)
@@ -179,6 +181,7 @@ func TestPostCommitGuardRejectsUnreadableJournal(t *testing.T) {
 }
 
 func TestPostCommitGuardRejectsMismatchedJournalIdentity(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		mutate   func(*Journal)
@@ -237,6 +240,7 @@ func TestPostCommitGuardRejectsMismatchedJournalIdentity(t *testing.T) {
 }
 
 func TestPostCommitGuardRejectsWrongJournalPhase(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		mutate func(*Journal)
@@ -274,6 +278,7 @@ func TestPostCommitGuardRejectsWrongJournalPhase(t *testing.T) {
 }
 
 func TestPostCommitGuardRecordedDestination(t *testing.T) {
+	t.Parallel()
 	t.Run("same_location_resumes_and_completes", func(t *testing.T) {
 		f := newPostCommitFixture(t)
 		mutatePostCommitGuardJournal(t, f, func(j *Journal) { j.PostCommitIndex = f.Destination })
@@ -333,6 +338,7 @@ func TestPostCommitGuardRecordedDestination(t *testing.T) {
 }
 
 func TestOpenJournalTransactionGuardMetadataLayout(t *testing.T) {
+	t.Parallel()
 	t.Run("escaped_outgit_symlink", func(t *testing.T) {
 		requireSymlinks(t)
 		f := newPostCommitFixture(t)
@@ -370,6 +376,7 @@ func TestOpenJournalTransactionGuardMetadataLayout(t *testing.T) {
 }
 
 func TestOpenJournalTransactionGuardJournalShape(t *testing.T) {
+	t.Parallel()
 	t.Run("journal_not_regular", func(t *testing.T) {
 		f := newPostCommitFixture(t)
 		realJournal := f.JournalPath + ".real"
@@ -416,6 +423,7 @@ func TestOpenJournalTransactionGuardJournalShape(t *testing.T) {
 }
 
 func TestVerifyPostCommitHeadGuardNewHead(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		prepare  func(t *testing.T, f postCommitFixture)
@@ -472,6 +480,7 @@ func TestVerifyPostCommitHeadGuardNewHead(t *testing.T) {
 }
 
 func TestVerifyPostCommitHeadGuardRecordedAndTree(t *testing.T) {
+	t.Parallel()
 	t.Run("recorded_head_changed", func(t *testing.T) {
 		f := newPostCommitFixture(t)
 		mutatePostCommitGuardJournal(t, f, func(j *Journal) { j.PostCommitHead = f.ParentHead })
@@ -499,6 +508,7 @@ func TestVerifyPostCommitHeadGuardRecordedAndTree(t *testing.T) {
 }
 
 func TestVerifyPostCommitHeadGuardAmend(t *testing.T) {
+	t.Parallel()
 	t.Run("amend_keeps_original_parents", func(t *testing.T) {
 		f := newPostCommitFixture(t)
 		// A path-limited amend keeps the original commit's parents. The fixture's

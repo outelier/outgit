@@ -58,6 +58,7 @@ func emptyResultFixture(t *testing.T, id string) (string, gitx.Repository, *Tran
 // HEAD. The refusal is a plain exit-1 diagnostic, not a recovery state, and the
 // existing verified rollback restores the original matched worktree and staging.
 func TestRestageRefusesEmptyStagedResult(t *testing.T) {
+	t.Parallel()
 	root, repo, tx, stagedOID := emptyResultFixture(t, "empty-result")
 	ctx := context.Background()
 	indexBefore := indexSnapshot(t, tx)
@@ -115,6 +116,7 @@ func TestRestageRefusesEmptyStagedResult(t *testing.T) {
 // refusal is about the whole effective index diff: an unrelated staged entry
 // keeps the result nonempty even when every matched path returns to HEAD.
 func TestRestageAllowsEmptyMatchedResultWithUnrelatedStagedEntry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -156,6 +158,7 @@ func TestRestageAllowsEmptyMatchedResultWithUnrelatedStagedEntry(t *testing.T) {
 // with no staged selection at all is not refused; only a nonempty selection
 // collapsing to empty is.
 func TestRestagePreservesIntentionallyEmptyStagedSelection(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -186,6 +189,7 @@ func TestRestagePreservesIntentionallyEmptyStagedSelection(t *testing.T) {
 // against the empty tree: deleting the only staged addition leaves no staged
 // diff and is refused.
 func TestRestageRefusesDeletionThatEmptiesUnbornIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "added\n")
@@ -227,6 +231,7 @@ func TestRestageRefusesDeletionThatEmptiesUnbornIndex(t *testing.T) {
 // TestRestageRefusesModeOnlyRevert proves a task that restores the HEAD file
 // mode also counts as an empty effective index diff.
 func TestRestageRefusesModeOnlyRevert(t *testing.T) {
+	t.Parallel()
 	requireFileMode(t)
 	ctx := context.Background()
 	root, repo := testRepo(t)

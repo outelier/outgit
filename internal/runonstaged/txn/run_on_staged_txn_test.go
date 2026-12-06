@@ -30,8 +30,8 @@ func testRepo(t *testing.T) (string, gitx.Repository) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runGit(t, repo, "config", "user.email", "test@example.com")
-	runGit(t, repo, "config", "user.name", "Test User")
+	// Windows Git sees long paths under Go's named fixture directories.
+	runGit(t, repo, "config", "core.longpaths", "true")
 	return dir, repo
 }
 
@@ -211,6 +211,7 @@ func completeTransaction(t *testing.T, txn *Transaction, matched []string) {
 }
 
 func TestInvalidIDRejected(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 	for _, id := range []string{"", ".", "..", "a/b", `a\b`, "x\x00y"} {
 		if _, err := Begin(context.Background(), repo, id); err == nil {
@@ -244,6 +245,7 @@ func TestDirectRunOnStagedRefusesTemporaryPatternIndex(t *testing.T) {
 }
 
 func TestJournalWrittenBeforeFirstMutation(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -273,6 +275,7 @@ func TestJournalWrittenBeforeFirstMutation(t *testing.T) {
 }
 
 func TestLockAcquiredBeforeJournalAndConcurrentContenderCannotChangeIt(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -309,6 +312,7 @@ func TestLockAcquiredBeforeJournalAndConcurrentContenderCannotChangeIt(t *testin
 }
 
 func TestJournalRecordsOriginalIntendedAndVerifiedCheckpoints(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -404,6 +408,7 @@ func TestNormalAndAlternateEffectiveIndexTransactions(t *testing.T) {
 }
 
 func TestPreservesUnstagedHunksInPartiallyStagedFile(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	base := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
 	formatted := "formatted line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
@@ -473,6 +478,7 @@ func TestPreservesUnstagedHunksInPartiallyStagedFile(t *testing.T) {
 }
 
 func TestRestagesOnlyMatchedOutputsWithLiteralPathspecs(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "[a].txt", "bracket\n")
 	writeTestFile(t, root, "a.txt", "plain\n")
@@ -517,6 +523,7 @@ func TestRestagesOnlyMatchedOutputsWithLiteralPathspecs(t *testing.T) {
 }
 
 func TestTaskFailureRollsBackIndexAndWorktree(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
 	stage(t, repo, "a.txt")
@@ -552,6 +559,7 @@ func TestTaskFailureRollsBackIndexAndWorktree(t *testing.T) {
 }
 
 func TestRestoreConflictFailsClosedBeforeIndexWriteAndRollsBack(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -605,6 +613,7 @@ func TestRestoreConflictFailsClosedBeforeIndexWriteAndRollsBack(t *testing.T) {
 }
 
 func TestRollbackRefusesConcurrentChange(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
 	stage(t, repo, "a.txt")
@@ -647,6 +656,7 @@ func TestRollbackRefusesConcurrentChange(t *testing.T) {
 }
 
 func TestObserveTasksRejectsIndexMutation(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -670,6 +680,7 @@ func TestObserveTasksRejectsIndexMutation(t *testing.T) {
 }
 
 func TestVerifyRejectsForeignIndexChange(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -703,6 +714,7 @@ func TestVerifyRejectsForeignIndexChange(t *testing.T) {
 }
 
 func TestValidateMatchedRejectsUnsafePaths(t *testing.T) {
+	t.Parallel()
 	for _, paths := range [][]string{
 		{""},
 		{"/absolute"},
@@ -724,6 +736,7 @@ func TestValidateMatchedRejectsUnsafePaths(t *testing.T) {
 }
 
 func TestParseIndexEntriesPreservesRawPaths(t *testing.T) {
+	t.Parallel()
 	sha1 := strings.Repeat("a", 40)
 	sha2 := strings.Repeat("b", 64)
 	output := []byte("100644 " + sha1 + " 0\tdir/a b.txt\x00100755 " + sha2 + " 0\tdir/line\nbreak.txt\x00")
@@ -773,6 +786,7 @@ func TestBeginRefusesInterruptedJournalWithoutDeletingIt(t *testing.T) {
 }
 
 func TestBeginRefusesOrphanTransactionDirectory(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 	dir, err := gitPath(context.Background(), repo, "outgit/run-on-staged/txn/orphan")
 	if err != nil {
@@ -786,6 +800,8 @@ func TestBeginRefusesOrphanTransactionDirectory(t *testing.T) {
 	}
 }
 
+// This test closes and reopens the lease, so it stays sequential: concurrent
+// test forks can transiently retain the closed lease descriptor.
 func TestCloseReleasesLeaseWithoutCleanup(t *testing.T) {
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
@@ -810,6 +826,7 @@ func TestCloseReleasesLeaseWithoutCleanup(t *testing.T) {
 }
 
 func TestReadJournalValidatesSchemaAndJSON(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "journal.json")
 
@@ -860,6 +877,7 @@ func TestReadJournalValidatesSchemaAndJSON(t *testing.T) {
 }
 
 func TestRestageRejectsMatchedSetChange(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	writeTestFile(t, root, "b.txt", "b\n")
@@ -879,6 +897,7 @@ func TestRestageRejectsMatchedSetChange(t *testing.T) {
 }
 
 func TestVerifyRejectsBranchChange(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -913,6 +932,7 @@ func TestVerifyRejectsBranchChange(t *testing.T) {
 }
 
 func TestRestoreRejectsTamperedCandidateFingerprint(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	base := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
 	formatted := "formatted line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
@@ -954,6 +974,7 @@ func TestRestoreRejectsTamperedCandidateFingerprint(t *testing.T) {
 }
 
 func TestMergeMetadataIsProtected(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -986,6 +1007,7 @@ func TestMergeMetadataIsProtected(t *testing.T) {
 }
 
 func TestValidateIDRejectsUnsafeSegments(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"", ".", "..", "a/b", `a\b`, "a b", "x\x00y", strings.Repeat("a", 129)} {
 		if err := validateID(id); err == nil {
 			t.Fatalf("validateID(%q) succeeded, want error", id)
@@ -1006,6 +1028,7 @@ func requireSymlinks(t *testing.T) {
 }
 
 func TestRestoreRejectsWorktreeChangedAfterRestage(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	staged := "A\n"
 	unstaged := "A\nU\n"
@@ -1050,6 +1073,7 @@ func TestRestoreRejectsWorktreeChangedAfterRestage(t *testing.T) {
 }
 
 func TestRollbackRestoresExactOriginalPartialFingerprint(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	base := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
 	formatted := "formatted line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
@@ -1092,6 +1116,7 @@ func TestRollbackRestoresExactOriginalPartialFingerprint(t *testing.T) {
 }
 
 func TestCheckoutIndexUsesNULForMagicNames(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "[a].txt", "bracket\n")
 	writeTestFile(t, root, "a.txt", "plain\n")
@@ -1126,6 +1151,7 @@ func TestCheckoutIndexUsesNULForMagicNames(t *testing.T) {
 }
 
 func TestIndexLockIsRefusedAndPreserved(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -1190,6 +1216,7 @@ func TestIndexPathNonregularRefusedBeforeLease(t *testing.T) {
 }
 
 func TestPrepareRejectsStagedDelete(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -1210,6 +1237,7 @@ func TestPrepareRejectsStagedDelete(t *testing.T) {
 }
 
 func TestPrepareRejectsSymlinkAndTypechange(t *testing.T) {
+	t.Parallel()
 	t.Run("staged_symlink", func(t *testing.T) {
 		requireSymlinks(t)
 		root, repo := testRepo(t)
@@ -1253,6 +1281,7 @@ func TestPrepareRejectsSymlinkAndTypechange(t *testing.T) {
 }
 
 func TestPrepareAllowsStagedRename(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "old.txt", "content\n")
 	stage(t, repo, "old.txt")
@@ -1277,6 +1306,7 @@ func TestPrepareAllowsStagedRename(t *testing.T) {
 }
 
 func TestPrepareRejectsSymlinkParentEscape(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	root, repo := testRepo(t)
 	outside := t.TempDir()
@@ -1305,6 +1335,7 @@ func TestPrepareRejectsSymlinkParentEscape(t *testing.T) {
 }
 
 func TestUnsupportedPhaseTransitions(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -1341,6 +1372,7 @@ func TestUnsupportedPhaseTransitions(t *testing.T) {
 }
 
 func TestBeginRefusesAwaitingPostCommitJournal(t *testing.T) {
+	t.Parallel()
 	_, repo := testRepo(t)
 	path := journalPath(t, repo)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -1362,6 +1394,7 @@ func TestBeginRefusesAwaitingPostCommitJournal(t *testing.T) {
 }
 
 func TestCommittedPhaseCleanupIsIdempotent(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -1403,6 +1436,7 @@ func TestCommittedPhaseCleanupIsIdempotent(t *testing.T) {
 }
 
 func TestSnapshotWorktreeDifferentiatesMissingAndUnsupported(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -1453,6 +1487,7 @@ func TestSnapshotWorktreeDifferentiatesMissingAndUnsupported(t *testing.T) {
 }
 
 func TestRestoresCRLFCheckoutWithoutCorruptingLineEndings(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, ".gitattributes", "*.txt text eol=crlf\n")
 	stage(t, repo, ".gitattributes")
@@ -1518,6 +1553,7 @@ func TestRestoresCRLFCheckoutWithoutCorruptingLineEndings(t *testing.T) {
 }
 
 func TestReconciliationDoesNotPublishUnstagedObject(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	base := "line1\nline2\nline3\nline4\nline5\n"
 	writeTestFile(t, root, "a.txt", base)
@@ -1570,6 +1606,7 @@ func TestReconciliationDoesNotPublishUnstagedObject(t *testing.T) {
 // contextual hunk inside it matches several places, which is exactly what a
 // stable patch ID cannot distinguish.
 func TestPrepareRefusesMissingMatchedPathAndCleansUp(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "a\n")
 	stage(t, repo, "a.txt")
@@ -1604,6 +1641,7 @@ func TestPrepareRefusesMissingMatchedPathAndCleansUp(t *testing.T) {
 }
 
 func TestTaskDeletionOfNonpartialFileIsStaged(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
 	stage(t, repo, "a.txt")
@@ -1652,6 +1690,7 @@ func TestTaskDeletionOfNonpartialFileIsStaged(t *testing.T) {
 }
 
 func TestRestoreReplacesPathWithoutModifyingOtherHardLinks(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	base := "line1\nline2\nline3\nline4\nline5\n"
 	writeTestFile(t, root, "a.txt", base)
@@ -1712,6 +1751,7 @@ func TestRestoreReplacesPathWithoutModifyingOtherHardLinks(t *testing.T) {
 }
 
 func TestPrepareRefusesUnstagedModeChange(t *testing.T) {
+	t.Parallel()
 	requireFileMode(t)
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -1734,6 +1774,7 @@ func TestPrepareRefusesUnstagedModeChange(t *testing.T) {
 }
 
 func TestTaskModeIsRestagedAndPreserved(t *testing.T) {
+	t.Parallel()
 	requireFileMode(t)
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -1786,6 +1827,7 @@ func TestTaskModeIsRestagedAndPreserved(t *testing.T) {
 }
 
 func TestRollbackRestoresOriginalMode(t *testing.T) {
+	t.Parallel()
 	requireFileMode(t)
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -1830,6 +1872,7 @@ func TestRollbackRestoresOriginalMode(t *testing.T) {
 }
 
 func TestCoreFilemodeFalseIgnoresModeDrift(t *testing.T) {
+	t.Parallel()
 	requireFileMode(t)
 	root, repo := testRepo(t)
 	runGit(t, repo, "config", "core.filemode", "false")
@@ -1858,6 +1901,7 @@ func duplicateBlock(lines int) string {
 }
 
 func TestRestorePlacesDuplicateBlockAtExactPosition(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	block := duplicateBlock(12)
 	writeTestFile(t, root, "a.txt", block)
@@ -1911,6 +1955,7 @@ func TestRestorePlacesDuplicateBlockAtExactPosition(t *testing.T) {
 }
 
 func TestRestorePreflightsEveryCandidateBeforeWriting(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	mergeable := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
 	writeTestFile(t, root, "a.txt", mergeable)
@@ -1970,6 +2015,7 @@ func TestRestorePreflightsEveryCandidateBeforeWriting(t *testing.T) {
 }
 
 func TestRestoreAllowsUniqueDisjointChanges(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	baseA := "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8\n"
 	baseB := "b1\nb2\nb3\nb4\nb5\nb6\nb7\nb8\n"
@@ -2023,6 +2069,7 @@ func TestRestoreAllowsUniqueDisjointChanges(t *testing.T) {
 }
 
 func TestBinaryPartialReconciliation(t *testing.T) {
+	t.Parallel()
 	staged := "bin\x00one\n"
 	unstaged := "bin\x00two\n"
 
@@ -2111,6 +2158,7 @@ func TestBinaryPartialReconciliation(t *testing.T) {
 }
 
 func TestWorktreeModeUsesOwnerExecuteOnly(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not carry a meaningful execute bit")
 	}
@@ -2134,6 +2182,7 @@ func TestWorktreeModeUsesOwnerExecuteOnly(t *testing.T) {
 // restoring its private postimage. The task leaves the isolated base untouched,
 // so the exact original permission is the expected final permission.
 func TestRestrictivePermissionsPreservedThroughSuccess(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not carry full POSIX permissions")
 	}
@@ -2196,6 +2245,7 @@ func TestRestrictivePermissionsPreservedThroughSuccess(t *testing.T) {
 // Rollback must restore the exact original permission, not a 0644 built from
 // the Git mode.
 func TestRollbackPreservesRestrictivePermissions(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not carry full POSIX permissions")
 	}
@@ -2248,6 +2298,7 @@ func TestRollbackPreservesRestrictivePermissions(t *testing.T) {
 // reports the path clean, so it is not partial, yet rollback must restore the
 // exact original bytes instead of the normalized checkout.
 func TestRollbackPreservesMixedLineEndingsForNonPartial(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	runGit(t, repo, "config", "core.autocrlf", "true")
 	original := "a\r\nb\n"
@@ -2284,6 +2335,7 @@ func TestRollbackPreservesMixedLineEndingsForNonPartial(t *testing.T) {
 }
 
 func TestPrepareRefusesAssumeUnchanged(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
 	stage(t, repo, "a.txt")
@@ -2315,6 +2367,7 @@ func TestPrepareRefusesAssumeUnchanged(t *testing.T) {
 }
 
 func TestPrepareRefusesSkipWorktree(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
 	stage(t, repo, "a.txt")
@@ -2350,6 +2403,7 @@ func TestPrepareRefusesSkipWorktree(t *testing.T) {
 // the smudged bytes and rewrite the index blob; the index must stay
 // byte-identical and the original unstaged bytes must come back exactly.
 func TestRestageSkipsUntouchedSmudgedCheckout(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, ".gitattributes", "*.demo filter=demo\n")
 	runGit(t, repo, "config", "filter.demo.smudge", "git hash-object --stdin")
@@ -2427,6 +2481,7 @@ func TestRestageSkipsUntouchedSmudgedCheckout(t *testing.T) {
 // A mode-only change has the same content OID but a different joined Git mode;
 // RestagedPaths must still report it so the controller can surface the update.
 func TestRestagedPathsReportsModeOnlyChange(t *testing.T) {
+	t.Parallel()
 	requireFileMode(t)
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")

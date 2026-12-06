@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -70,6 +71,7 @@ func (f *stubRestoreFile) Close() error {
 }
 
 func TestCleanGitPathLinePlatformRules(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 
 	t.Run("windows trims the carriage return", func(t *testing.T) {
@@ -94,6 +96,7 @@ func TestCleanGitPathLinePlatformRules(t *testing.T) {
 }
 
 func TestPublishTempFileReportsEveryStageFailure(t *testing.T) {
+	t.Parallel()
 	data := []byte("payload\n")
 
 	t.Run("write", func(t *testing.T) {
@@ -168,6 +171,7 @@ func TestPublishTempFileReportsEveryStageFailure(t *testing.T) {
 }
 
 func TestSyncAndCloseReportsFirstFailure(t *testing.T) {
+	t.Parallel()
 	syncErr := errors.New("sync failed")
 	closeErr := errors.New("close failed")
 
@@ -200,6 +204,7 @@ func TestSyncAndCloseReportsFirstFailure(t *testing.T) {
 }
 
 func TestSyncDirsReportsFirstFailure(t *testing.T) {
+	t.Parallel()
 	first := t.TempDir()
 	second := t.TempDir()
 	if err := syncDirs([]string{first, second}); err != nil {
@@ -212,6 +217,7 @@ func TestSyncDirsReportsFirstFailure(t *testing.T) {
 }
 
 func TestDirSyncFailurePlatformRules(t *testing.T) {
+	t.Parallel()
 	boom := errors.New("sync failed")
 	cases := []struct {
 		name string
@@ -234,6 +240,7 @@ func TestDirSyncFailurePlatformRules(t *testing.T) {
 }
 
 func TestRecordPermPlatformRules(t *testing.T) {
+	t.Parallel()
 	if got := recordPermFor("windows", 0o755); got != 0o200 {
 		t.Fatalf("recordPermFor(windows, 0755) = %o, want 0200", got)
 	}
@@ -250,6 +257,7 @@ func TestRecordPermPlatformRules(t *testing.T) {
 }
 
 func TestFileModeRespectedForWindowsSkipsGit(t *testing.T) {
+	t.Parallel()
 	txn := &Transaction{}
 	on, err := txn.fileModeRespectedFor(context.Background(), "windows")
 	if err != nil {
@@ -261,6 +269,7 @@ func TestFileModeRespectedForWindowsSkipsGit(t *testing.T) {
 }
 
 func TestRestoreDestinationStateGuards(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	regular := filepath.Join(dir, "regular.txt")
 	if err := os.WriteFile(regular, []byte("content\n"), 0o600); err != nil {
@@ -319,6 +328,7 @@ func TestRestoreDestinationStateGuards(t *testing.T) {
 }
 
 func TestPrepareRestoreTempReportsEveryStageFailure(t *testing.T) {
+	t.Parallel()
 	perm := os.FileMode(0o600)
 
 	t.Run("chmod", func(t *testing.T) {
@@ -378,6 +388,7 @@ func TestPrepareRestoreTempReportsEveryStageFailure(t *testing.T) {
 }
 
 func TestRenameReplacementReportsFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := renameReplacement(filepath.Join(dir, "missing"), filepath.Join(dir, "out")); err == nil {
 		t.Fatal("renameReplacement accepted a missing temporary file")
@@ -399,6 +410,7 @@ func TestRenameReplacementReportsFailure(t *testing.T) {
 }
 
 func TestRemoveRestoreTempKeepsPublishedDestination(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	tempPath := filepath.Join(dir, "temp")
 	dest := filepath.Join(dir, "dest")
@@ -418,6 +430,7 @@ func TestRemoveRestoreTempKeepsPublishedDestination(t *testing.T) {
 }
 
 func TestRemoveRestoreTempRetainsNonWindowsFailure(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows retries a read-only removal")
 	}
@@ -429,6 +442,7 @@ func TestRemoveRestoreTempRetainsNonWindowsFailure(t *testing.T) {
 }
 
 func TestRemoveRestoreTempForCoversBothPlatformRules(t *testing.T) {
+	t.Parallel()
 	firstErr := errors.New("first removal failed")
 	secondErr := errors.New("second removal failed")
 	chmodErr := errors.New("chmod failed")
@@ -548,6 +562,7 @@ func TestRemoveRestoreTempForCoversBothPlatformRules(t *testing.T) {
 }
 
 func TestVerifyRestoredPermReportsObservationFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := verifyRestoredPerm(filepath.Join(dir, "missing"), "a.txt", 0o600); err == nil {
 		t.Fatal("verifyRestoredPerm accepted a missing destination")
@@ -566,20 +581,87 @@ func TestVerifyRestoredPermReportsObservationFailure(t *testing.T) {
 	}
 }
 
-func TestSyncFileReportsOpenFailureAndSyncsRegularFile(t *testing.T) {
-	if err := syncFile(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("syncFile(missing) = %v, want os.ErrNotExist", err)
+// TestFlushFileReportsOpenFailureAndFlushesRegularFile proves the shared flush
+// reports a missing artifact and flushes a writable one through the read-only
+// handle the non-Windows rule relies on.
+func TestFlushFileReportsOpenFailureAndFlushesRegularFile(t *testing.T) {
+	t.Parallel()
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, goos := range []string{"linux", "windows"} {
+		if err := flushFile(goos, missing); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("flushFile(%q, missing) = %v, want os.ErrNotExist", goos, err)
+		}
 	}
+
 	path := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(path, []byte("content\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := syncFile(path); err != nil {
-		t.Fatalf("syncFile(regular) = %v, want nil", err)
+	if err := flushFile("windows", path); err != nil {
+		t.Fatalf("flushFile(windows) = %v, want nil", err)
+	}
+	// Windows cannot flush a handle opened read-only, so the non-Windows rule is
+	// only required to succeed off Windows; it still runs everywhere so both
+	// platform outcomes are observed on every host.
+	if err := flushFile("linux", path); err != nil && runtime.GOOS != "windows" {
+		t.Fatalf("flushFile(linux) = %v, want nil", err)
+	}
+}
+
+// TestFlushFilePreservesReadOnlyPrivateEvidence proves a published loose object
+// keeps its read-only permission bits and exact bytes across the flush. Git owns
+// that artifact, so the substrate must never re-open it as writable.
+func TestFlushFilePreservesReadOnlyPrivateEvidence(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "object")
+	if err := os.WriteFile(path, []byte("content\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+
+	for _, goos := range []string{runtime.GOOS, "windows"} {
+		if err := flushFile(goos, path); err != nil {
+			t.Fatalf("flushFile(%q) = %v, want nil", goos, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o200 != 0 {
+			t.Fatalf("flushFile(%q) left the artifact writable: %v", goos, info.Mode())
+		}
+		if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, []byte("content\n")) {
+			t.Fatalf("flushFile(%q) bytes = %q, %v", goos, data, err)
+		}
+	}
+}
+
+// TestPrivateGitRequestsDurableLooseObjectWrites proves every private Git call
+// requests Git's own loose-object fsync. Git can flush the writable temporary it
+// owns before publishing the read-only object; Windows cannot flush the
+// published artifact afterwards, so that request is the durability guarantee.
+func TestPrivateGitRequestsDurableLooseObjectWrites(t *testing.T) {
+	t.Parallel()
+	txn, _ := startReconcileTransaction(t, "private-git-durable-objects")
+	for _, config := range []struct{ key, want string }{
+		{key: "core.fsync", want: "loose-object"},
+		{key: "core.fsyncMethod", want: "fsync"},
+	} {
+		var output bytes.Buffer
+		if err := txn.privateGit(context.Background(), nil, &output, "config", "get", config.key); err != nil {
+			t.Fatalf("privateGit config get %s = %v", config.key, err)
+		}
+		if got := strings.TrimSpace(output.String()); got != config.want {
+			t.Fatalf("%s = %q, want %q", config.key, got, config.want)
+		}
 	}
 }
 
 func TestFirstFailurePrefersPrimary(t *testing.T) {
+	t.Parallel()
 	primary := errors.New("primary")
 	secondary := errors.New("secondary")
 	if got := firstFailure(primary, secondary); !errors.Is(got, primary) {
@@ -598,6 +680,7 @@ func TestFirstFailurePrefersPrimary(t *testing.T) {
 // foreign file created after the last observation must not be overwritten by
 // publication. The link step creates the foreign file at that exact boundary.
 func TestRestoreBlobRefusesForeignFileAtPublicationBoundary(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, root, oid := restoreBlobFixture(t, "restore-publish-no-clobber")
 	dest := filepath.Join(root, "out.txt")
@@ -627,6 +710,7 @@ func TestRestoreBlobRefusesForeignFileAtPublicationBoundary(t *testing.T) {
 }
 
 func TestRestoreBlobWithReportsPublicationStepFailures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	sentinel := errors.New("publication step failed")
 
@@ -634,6 +718,9 @@ func TestRestoreBlobWithReportsPublicationStepFailures(t *testing.T) {
 		txn, root, oid := restoreBlobFixture(t, "restore-steps-prepare")
 		steps := restoreSteps{
 			prepare: func(file restoreFile, tempPath string, perm os.FileMode) error {
+				// Close before removing: Windows keeps the temporary locked until the
+				// only handle is gone, and the fixture must not outlive its cleanup.
+				_ = file.Close()
 				_ = os.Remove(tempPath)
 				return sentinel
 			},

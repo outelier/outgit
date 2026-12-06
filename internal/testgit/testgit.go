@@ -4,6 +4,7 @@ package testgit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,11 +20,29 @@ const (
 	// isolated. Fixture re-execs inherit it, so a child never discards
 	// variables the fixture set deliberately.
 	isolatedEnv = "OUTGIT_TEST_GIT_ENVIRONMENT_ISOLATED"
+
+	// fixtureIdentityName and fixtureIdentityEmail give every fixture
+	// repository the commit identity a fresh CI runner does not provide.
+	fixtureIdentityName  = "Outgit Test Fixture"
+	fixtureIdentityEmail = "fixture@outgit.invalid"
 )
 
-// Init creates a disposable Git repository at path.
+// Init creates a disposable Git repository with a fixture commit identity and
+// no automatic line-ending conversion.
 func Init(ctx context.Context, path string) error {
-	return exec.CommandContext(ctx, "git", "init", "--quiet", path).Run()
+	if err := exec.CommandContext(ctx, "git", "init", "--quiet", path).Run(); err != nil {
+		return err
+	}
+	return errors.Join(
+		setRepositoryConfig(ctx, path, "user.name", fixtureIdentityName),
+		setRepositoryConfig(ctx, path, "user.email", fixtureIdentityEmail),
+		setRepositoryConfig(ctx, path, "core.autocrlf", "false"),
+	)
+}
+
+// setRepositoryConfig writes one repository-local Git setting.
+func setRepositoryConfig(ctx context.Context, path, key, value string) error {
+	return exec.CommandContext(ctx, "git", "-C", path, "config", "--local", key, value).Run()
 }
 
 // IsolateHookEnvironment removes Git's repository-local environment

@@ -55,6 +55,7 @@ func writeRefFile(t *testing.T, path, content string) {
 // than an unborn branch. A refused Begin leaves no journal, transaction
 // directory, backup, or changed index bytes.
 func TestBeginRefusesUnresolvableHead(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		corrupt func(t *testing.T, repo gitx.Repository)
@@ -133,6 +134,7 @@ func TestBeginRefusesUnresolvableHead(t *testing.T) {
 // TestBeginAcceptsUnbornHead preserves the existing unborn behavior: an empty
 // HEAD and a named branch are not failures.
 func TestBeginAcceptsUnbornHead(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "original\n")
 	stage(t, repo, "a.txt")
@@ -153,6 +155,7 @@ func TestBeginAcceptsUnbornHead(t *testing.T) {
 // TestBeginAcceptsDetachedHead preserves the existing healthy detached behavior:
 // HEAD resolves to a commit and the branch is empty.
 func TestBeginAcceptsDetachedHead(t *testing.T) {
+	t.Parallel()
 	_, repo := committedRepository(t)
 	head := strings.TrimSpace(string(runGit(t, repo, "rev-parse", "--verify", "HEAD")))
 	runGit(t, repo, "checkout", "--quiet", "--detach")
@@ -174,6 +177,7 @@ func TestBeginAcceptsDetachedHead(t *testing.T) {
 // only exit 1 (detached) as the empty fallback. A malformed symbolic HEAD makes
 // `symbolic-ref` exit 128 and must surface.
 func TestCurrentBranchPropagatesUnexpectedError(t *testing.T) {
+	t.Parallel()
 	_, repo := committedRepository(t)
 	writeRefFile(t, filepath.Join(repo.GitDir, "HEAD"), "not a symbolic ref\n")
 	tx := &Transaction{Repo: &repo, Root: repo.Root, IndexPath: repo.IndexPath}

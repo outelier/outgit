@@ -2,6 +2,8 @@
 
 # Coverage digests and checked-in configuration fixtures use LF on every runner.
 *.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 justfile text eol=lf

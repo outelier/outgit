@@ -36,6 +36,7 @@ func startReconcileTransaction(t *testing.T, id string) (*Transaction, string) {
 }
 
 func TestPrivateGitRejectsObstructedObjectDirectoryAndCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("nil output reaches the discard sink", func(t *testing.T) {
@@ -71,6 +72,7 @@ func TestPrivateGitRejectsObstructedObjectDirectoryAndCancellation(t *testing.T)
 }
 
 func TestRawAndFilteredOIDReportCommandFailures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, root := startReconcileTransaction(t, "raw-oid-failures")
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -88,6 +90,7 @@ func TestRawAndFilteredOIDReportCommandFailures(t *testing.T) {
 }
 
 func TestWriteBlobAndMaterializeReportDestinationFailures(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, root := startReconcileTransaction(t, "write-blob-destinations")
 	writeTestFile(t, root, "source.txt", "postimage\n")
@@ -136,6 +139,7 @@ func TestWriteBlobAndMaterializeReportDestinationFailures(t *testing.T) {
 }
 
 func TestCaptureOriginalsReportsUnavailableSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, _ := startReconcileTransaction(t, "capture-unavailable-source")
 	txn.matched = []string{"missing.txt"}
@@ -149,6 +153,7 @@ func TestCaptureOriginalsReportsUnavailableSource(t *testing.T) {
 }
 
 func TestPreparePartialsFailureBranches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("no matched paths", func(t *testing.T) {
@@ -225,6 +230,7 @@ func TestPreparePartialsFailureBranches(t *testing.T) {
 }
 
 func TestPrepareCandidatesFailureBranches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	newCandidateTransaction := func(t *testing.T, id, taskContent string) (*Transaction, string) {
@@ -295,6 +301,7 @@ func TestPrepareCandidatesFailureBranches(t *testing.T) {
 }
 
 func TestMergeCandidateFailureBranches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, root := startReconcileTransaction(t, "merge-candidate-failures")
 	writeTestFile(t, root, "task.txt", "task\n")
@@ -342,6 +349,7 @@ func TestMergeCandidateFailureBranches(t *testing.T) {
 }
 
 func TestExpectedStagedOIDsReportsFilteredHashFailure(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, _ := startReconcileTransaction(t, "expected-oids-filtered-failure")
 	txn.matched = []string{"missing.txt"}
@@ -351,6 +359,7 @@ func TestExpectedStagedOIDsReportsFilteredHashFailure(t *testing.T) {
 }
 
 func TestSnapshotWorktreeReportsGitHashFailure(t *testing.T) {
+	t.Parallel()
 	txn, root := startReconcileTransaction(t, "snapshot-hash-failure")
 	writeTestFile(t, root, "a.txt", "base\n")
 	canceled, cancel := context.WithCancel(context.Background())
@@ -361,6 +370,7 @@ func TestSnapshotWorktreeReportsGitHashFailure(t *testing.T) {
 }
 
 func TestFileModeRespectedUnsetAndCanceled(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows never carries a meaningful executable bit")
 	}
@@ -381,6 +391,7 @@ func TestFileModeRespectedUnsetAndCanceled(t *testing.T) {
 }
 
 func TestVerifyIndexModesFailureBranches(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("unreadable effective index", func(t *testing.T) {
@@ -431,6 +442,7 @@ func TestVerifyIndexModesFailureBranches(t *testing.T) {
 }
 
 func TestRestoreOriginalWorktreeReportsMissingOriginalRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	txn, _ := startReconcileTransaction(t, "restore-original-missing-record")
 	txn.matched = []string{"a.txt"}
@@ -440,6 +452,7 @@ func TestRestoreOriginalWorktreeReportsMissingOriginalRecord(t *testing.T) {
 }
 
 func TestRestoreOriginalWorktreeRefusesNonregularAndFailedPublish(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "original\n")

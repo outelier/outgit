@@ -1,7 +1,11 @@
 package testgit
 
 import (
+	"context"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -10,6 +14,45 @@ func unsetEnv(t *testing.T, name string) {
 	t.Setenv(name, "")
 	if err := os.Unsetenv(name); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestInitConfiguresRepositoryLocalIdentity covers fixtures that commit: an
+// empty ambient Git configuration, as on a fresh CI runner, must not leave the
+// repository unable to record the fixture's own commits.
+func TestInitConfiguresRepositoryLocalIdentity(t *testing.T) {
+	dir := t.TempDir()
+	if err := Init(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile(filepath.Join(dir, ".git", "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{fixtureIdentityName, fixtureIdentityEmail} {
+		if !strings.Contains(string(config), want) {
+			t.Fatalf("repository config lacks %q, want the fixture identity stored locally", want)
+		}
+	}
+
+	empty := filepath.Join(t.TempDir(), "empty.gitconfig")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	commit := exec.Command("git", "-C", dir, "commit", "--allow-empty", "-m", "base")
+	commit.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+empty, "GIT_CONFIG_SYSTEM="+empty)
+	if out, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("commit without ambient identity: %v\n%s", err, out)
+	}
+}
+
+func TestInitReportsGitFailure(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Init(t.Context(), file); err == nil {
+		t.Fatal("initialized a repository at a regular file")
 	}
 }
 

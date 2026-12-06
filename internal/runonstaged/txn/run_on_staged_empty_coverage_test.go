@@ -178,6 +178,7 @@ func TestEmptyResultProofRejectsIndexModeReadFailure(t *testing.T) {
 // deletion whose path is absent from HEAD: deleting the staged addition leaves
 // the index equal to HEAD, so the run is refused.
 func TestRestageRefusesStagedAdditionDeletionReturningToHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "b.txt", "b\n")
@@ -222,6 +223,7 @@ func TestRestageRefusesStagedAdditionDeletionReturningToHead(t *testing.T) {
 // TestRestageAllowsNewFileChangeWithExistingHead covers a matched path absent
 // from HEAD whose task still leaves a staged change: the result stays nonempty.
 func TestRestageAllowsNewFileChangeWithExistingHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "b.txt", "b\n")
@@ -258,6 +260,7 @@ func TestRestageAllowsNewFileChangeWithExistingHead(t *testing.T) {
 // check: when the original index already equals HEAD, a task-introduced change
 // cannot be empty and is allowed even though the matched set is nonempty.
 func TestEmptyResultProofAllowsChangeFromCleanIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -291,6 +294,7 @@ func TestEmptyResultProofAllowsChangeFromCleanIndex(t *testing.T) {
 // TestRestageAllowsUnbornChange covers the unborn loop's nonempty expected
 // branch with every changed path inside the restaged set.
 func TestRestageAllowsUnbornChange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "a.txt", "added\n")

@@ -40,6 +40,7 @@ func runGitInput(t *testing.T, repo gitx.Repository, input string, argv ...strin
 }
 
 func TestParseIndexEntriesRejectsMalformedGitRecords(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		output []byte
@@ -92,6 +93,7 @@ func TestValidateIndexFlagsRejectsMalformedRecords(t *testing.T) {
 }
 
 func TestWithoutEnvRemovesOnlyMatchingKeyName(t *testing.T) {
+	t.Parallel()
 	const caseVariant = "git_index_file=case-variant"
 	want := []string{"GIT_INDEX_FILE_SUFFIX=keep", "NO_EQUALS"}
 	if runtime.GOOS != "windows" {
@@ -104,6 +106,7 @@ func TestWithoutEnvRemovesOnlyMatchingKeyName(t *testing.T) {
 }
 
 func TestValidateMatchedRejectsUnsafeSegments(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		path string
@@ -124,6 +127,7 @@ func TestValidateMatchedRejectsUnsafeSegments(t *testing.T) {
 }
 
 func TestCleanAbsoluteGitPathRejectsNonAbsoluteOutput(t *testing.T) {
+	t.Parallel()
 	absolute := filepath.Join(t.TempDir(), "git-index")
 	want := absolute
 	ending := "\n"
@@ -199,6 +203,7 @@ func TestEffectiveIndexHonorsAbsoluteOverrideAndRefusesLockFiles(t *testing.T) {
 }
 
 func TestEffectiveIndexPropagatesRealIndexFailures(t *testing.T) {
+	t.Parallel()
 	t.Run("canceled_context", func(t *testing.T) {
 		_, repo := testRepo(t)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -223,6 +228,7 @@ func TestEffectiveIndexPropagatesRealIndexFailures(t *testing.T) {
 }
 
 func TestEntriesForReportsMissingAndMalformedIndexes(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	ctx := context.Background()
 
@@ -267,6 +273,7 @@ func TestEntriesForReportsMissingAndMalformedIndexes(t *testing.T) {
 }
 
 func TestValidateIndexedPathsRejectsSoleUnmergedStage(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	writeTestFile(t, root, "conflict.txt", "base\n")
 	stage(t, repo, "conflict.txt")
@@ -288,6 +295,7 @@ func TestValidateIndexedPathsRejectsSoleUnmergedStage(t *testing.T) {
 }
 
 func TestValidateIndexFlagsRejectsMissingAndFlaggedPaths(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	ctx := context.Background()
 	writeTestFile(t, root, "a.txt", "base\n")
@@ -313,6 +321,7 @@ func TestValidateIndexFlagsRejectsMissingAndFlaggedPaths(t *testing.T) {
 }
 
 func TestEntriesForReportsStatFailures(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows reports a non-directory path component as os.ErrNotExist")
 	}
@@ -332,6 +341,7 @@ func TestEntriesForReportsStatFailures(t *testing.T) {
 }
 
 func TestIndexStateReportsShapeAndLockFailures(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	indexDir := filepath.Join(dir, "index-directory")
 	if err := os.Mkdir(indexDir, 0o755); err != nil {
@@ -359,6 +369,7 @@ func TestIndexStateReportsShapeAndLockFailures(t *testing.T) {
 }
 
 func TestValidateWorktreePathsAllowsMissingParent(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	txn := &Transaction{Repo: &repo, Root: root}
 	if err := txn.validateWorktreePaths([]string{"missing-dir/file.txt"}); err != nil {
@@ -367,6 +378,7 @@ func TestValidateWorktreePathsAllowsMissingParent(t *testing.T) {
 }
 
 func TestValidateWorktreePathsReportsUnresolvableRoot(t *testing.T) {
+	t.Parallel()
 	txn := &Transaction{Root: filepath.Join(t.TempDir(), "removed-root")}
 	if err := txn.validateWorktreePaths([]string{"a.txt"}); err == nil {
 		t.Fatal("validateWorktreePaths accepted a transaction root that no longer resolves")
@@ -374,6 +386,7 @@ func TestValidateWorktreePathsReportsUnresolvableRoot(t *testing.T) {
 }
 
 func TestValidateWorktreePathsReportsWorktreeStatFailure(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows reports a non-directory path component as os.ErrNotExist")
 	}
@@ -388,6 +401,7 @@ func TestValidateWorktreePathsReportsWorktreeStatFailure(t *testing.T) {
 }
 
 func TestValidateWorktreePathsRejectsWorktreeTypeChanges(t *testing.T) {
+	t.Parallel()
 	t.Run("symlink", func(t *testing.T) {
 		requireSymlinks(t)
 		root, repo := testRepo(t)
@@ -423,6 +437,7 @@ func TestValidateWorktreePathsRejectsWorktreeTypeChanges(t *testing.T) {
 }
 
 func TestHashFileTreatsMissingAsEmptyAndReportsReadFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "absent")
 	if got, err := hashFile(missing); err != nil || got != sha256Hex(nil) {
@@ -440,6 +455,7 @@ func TestHashFileTreatsMissingAsEmptyAndReportsReadFailure(t *testing.T) {
 }
 
 func TestUnmergedIndexEntriesFailClosed(t *testing.T) {
+	t.Parallel()
 	root, repo := testRepo(t)
 	ctx := context.Background()
 	writeTestFile(t, root, "conflict.txt", "base\n")
@@ -472,6 +488,7 @@ func TestUnmergedIndexEntriesFailClosed(t *testing.T) {
 }
 
 func TestEqualMapsDetectsMismatches(t *testing.T) {
+	t.Parallel()
 	if equalMaps(map[string]string{"a": "1"}, map[string]string{"a": "1", "b": "2"}) {
 		t.Fatal("equalMaps ignored a length mismatch")
 	}
@@ -484,6 +501,7 @@ func TestEqualMapsDetectsMismatches(t *testing.T) {
 }
 
 func TestWriteFileAtomicReportsParentAndTargetFailures(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	parentFile := filepath.Join(dir, "parent")
 	if err := os.WriteFile(parentFile, []byte("x"), 0o600); err != nil {
@@ -503,6 +521,7 @@ func TestWriteFileAtomicReportsParentAndTargetFailures(t *testing.T) {
 }
 
 func TestWriteFileAtomicReportsTempCreateFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
@@ -523,6 +542,7 @@ func TestWriteFileAtomicReportsTempCreateFailure(t *testing.T) {
 }
 
 func TestPersistJournalRejectsUnrepresentableTime(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "journal.json")
 	journal := Journal{
 		SchemaVersion: JournalSchemaVersion,
@@ -539,6 +559,7 @@ func TestPersistJournalRejectsUnrepresentableTime(t *testing.T) {
 }
 
 func TestSyncDirReportsMissingDirectory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing")
 	if err := syncDir(missing); err == nil {
@@ -561,6 +582,7 @@ func TestSyncDirReportsMissingDirectory(t *testing.T) {
 }
 
 func TestReadJournalReportsMissingFile(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "missing-journal.json")
 	if _, err := readJournal(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("readJournal(missing) = %v, want os.ErrNotExist", err)
@@ -568,6 +590,7 @@ func TestReadJournalReportsMissingFile(t *testing.T) {
 }
 
 func TestGitPathReportsGitFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing")
 	repo := gitx.Repository{

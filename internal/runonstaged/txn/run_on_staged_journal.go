@@ -231,8 +231,17 @@ func syncAndClose(file syncCloser) error {
 	return closeErr
 }
 
-// syncFile opens, flushes, and closes path.
-func syncFile(path string) error {
+// flushFile flushes the file at path to stable storage. Windows rejects
+// FlushFileBuffers on a handle without write access, and Git publishes loose
+// objects read-only, so there the object bytes are made durable by Git itself
+// over the writable temporary it owns (core.fsync=loose-object) and this only
+// re-verifies the published artifact. It takes goos so both platform rules are
+// testable on either host.
+func flushFile(goos, path string) error {
+	if goos == "windows" {
+		_, err := os.Stat(path)
+		return err
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return err
