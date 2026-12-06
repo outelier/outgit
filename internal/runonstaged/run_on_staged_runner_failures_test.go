@@ -182,6 +182,21 @@ func runRunnerFakeGit(args []string) int {
 			return 1
 		}
 		return 0
+	case "journal-dir":
+		journal := os.Getenv(runnerFakeGitJournalEnv)
+		if journal == "" {
+			fmt.Fprintln(os.Stderr, "fake git: no journal path to obstruct")
+			return 1
+		}
+		if err := os.RemoveAll(journal); err != nil {
+			fmt.Fprintf(os.Stderr, "fake git obstruct journal: %v\n", err)
+			return 1
+		}
+		if err := os.Mkdir(journal, 0o700); err != nil {
+			fmt.Fprintf(os.Stderr, "fake git obstruct journal: %v\n", err)
+			return 1
+		}
+		return delegateRunnerGit(args)
 	}
 	return delegateRunnerGit(args)
 }
@@ -635,4 +650,116 @@ func TestRunRestageFailureRetainsRecoveryData(t *testing.T) {
 		t.Fatalf("journal phase = %q, want %q", journal.Phase, txn.PhaseRestaging)
 	}
 	requireRunnerBackup(t, repo, indexBytes)
+}
+
+// TestRunIsolateGitFailureRetainsRecoveryData injects a private-object Git
+// failure while the journal is at phase "isolating", which only IsolateUnstaged
+// observes. The staged base is never published, so no task starts and the
+// original index and worktree stay untouched.
+func TestRunIsolateGitFailureRetainsRecoveryData(t *testing.T) {
+	root, repo := runOnStagedRepository(t)
+	stagePartialFile(t, root, repo, "a.txt", "staged\n", "staged\nunstaged\n")
+	indexBefore := indexOIDAt(t, repo, repo.IndexPath, "a.txt")
+	marker := filepath.Join(t.TempDir(), "started")
+
+	cfg := helperConfig("mark", []string{"a.txt"}, map[string]string{"RUN_ON_STAGED_HELPER_MARKER": marker})
+	installRunnerFakeGit(t, "fail", []string{"cat-file"}, runnerFakeGitEnv(t, repo, txn.PhaseIsolating))
+
+	summary, err := Run(context.Background(), repo, cfg, helperRunOptions())
+	if !errors.Is(err, txn.ErrRecoveryRequired) || !strings.Contains(err.Error(), "isolate unstaged path") {
+		t.Fatalf("Run error = %v, want the injected isolate failure", err)
+	}
+	if !reflect.DeepEqual(summary.Files, []string{"a.txt"}) || len(summary.Tasks) != 0 || summary.RolledBack {
+		t.Fatalf("summary = %#v, want the computed plan without tasks or rollback", summary)
+	}
+	mustNotExist(t, marker)
+	if got := indexOIDAt(t, repo, repo.IndexPath, "a.txt"); got != indexBefore {
+		t.Fatalf("index changed: %q -> %q", indexBefore, got)
+	}
+	if got := readStagedFile(t, root, "a.txt"); got != "staged\nunstaged\n" {
+		t.Fatalf("worktree = %q, want the untouched partial file", got)
+	}
+	journal := readRunnerJournal(t, repo)
+	if journal.Phase != txn.PhaseIsolating {
+		t.Fatalf("journal phase = %q, want %q", journal.Phase, txn.PhaseIsolating)
+	}
+}
+
+// TestRunRestoreGitFailureRetainsRecoveryData injects a private-object Git
+// failure while the journal is at phase "restoring", which only RestoreUnstaged
+// observes. Restaging already succeeded, so the verified staged content is
+// retained while the prepared postimage is never published.
+func TestRunRestoreGitFailureRetainsRecoveryData(t *testing.T) {
+	root, repo := runOnStagedRepository(t)
+	stagePartialFile(t, root, repo, "a.txt", "alpha\nbeta\ngamma\n", "alpha\nbeta\ngamma\nunstaged\n")
+
+	cfg := helperConfig("format", []string{"a.txt"}, map[string]string{runnerFakeGitFixtureEnv: "0"})
+	installRunnerFakeGit(t, "fail", []string{"cat-file"}, runnerFakeGitEnv(t, repo, txn.PhaseRestoring))
+
+	summary, err := Run(context.Background(), repo, cfg, helperRunOptions())
+	if !errors.Is(err, txn.ErrRecoveryRequired) || !strings.Contains(err.Error(), "restore prepared postimage") {
+		t.Fatalf("Run error = %v, want the injected restore failure", err)
+	}
+	// Restore the real Git for the post-run assertions; this test injects on
+	// cat-file, which the index inspection helpers also use.
+	t.Setenv("PATH", os.Getenv(runnerFakeGitOriginalPathEnv))
+	if summary.RolledBack {
+		t.Fatalf("RolledBack = true, want retention; summary = %#v", summary)
+	}
+	if len(summary.Tasks) != 1 || summary.Tasks[0].Status != StatusPassed {
+		t.Fatalf("task summary = %#v, want one passed task", summary.Tasks)
+	}
+	if len(summary.Restaged) != 0 {
+		t.Fatalf("Restaged = %q, want none before the restored postimage", summary.Restaged)
+	}
+	if got := indexContentAt(t, repo, repo.IndexPath, "a.txt"); got != "formatted alpha\nbeta\ngamma\n" {
+		t.Fatalf("index content = %q, want the verified restage", got)
+	}
+	if got := readStagedFile(t, root, "a.txt"); got != "formatted alpha\nbeta\ngamma\n" {
+		t.Fatalf("worktree = %q, want the task output without the unstaged suffix", got)
+	}
+	journal := readRunnerJournal(t, repo)
+	if journal.Phase != txn.PhaseRestoring {
+		t.Fatalf("journal phase = %q, want %q", journal.Phase, txn.PhaseRestoring)
+	}
+}
+
+// TestRunCommitJournalFailureRetainsRecoveryData obstructs the journal path
+// when Commit rechecks protected state at phase "verifying". Verify has already
+// finished without persisting again, so its success is unaffected; Commit fails
+// to publish the committed journal and retains the verified recovery data.
+func TestRunCommitJournalFailureRetainsRecoveryData(t *testing.T) {
+	root, repo := runOnStagedRepository(t)
+	writeStagedFile(t, root, "a.txt", "staged\n")
+	stagePaths(t, repo, "a.txt")
+
+	cfg := helperConfig("format", []string{"a.txt"}, map[string]string{runnerFakeGitFixtureEnv: "0"})
+	installRunnerFakeGit(t, "journal-dir", []string{"rev-parse", "--verify", "HEAD^{commit}"}, runnerFakeGitEnv(t, repo, txn.PhaseVerifying))
+
+	summary, err := Run(context.Background(), repo, cfg, helperRunOptions())
+	if err == nil || errors.Is(err, txn.ErrRecoveryRequired) {
+		t.Fatalf("Run error = %v, want the injected committed-journal failure", err)
+	}
+	if summary.RolledBack {
+		t.Fatalf("RolledBack = true, want committed retention; summary = %#v", summary)
+	}
+	if len(summary.Tasks) != 1 || summary.Tasks[0].Status != StatusPassed {
+		t.Fatalf("task summary = %#v, want one passed task", summary.Tasks)
+	}
+	if !reflect.DeepEqual(summary.Restaged, []string{"a.txt"}) {
+		t.Fatalf("Restaged = %q, want [a.txt]", summary.Restaged)
+	}
+	if got := indexContentAt(t, repo, repo.IndexPath, "a.txt"); got != "formatted staged\n" {
+		t.Fatalf("index content = %q, want the verified restage", got)
+	}
+	if got := readStagedFile(t, root, "a.txt"); got != "formatted staged\n" {
+		t.Fatalf("worktree = %q, want the verified worktree", got)
+	}
+	info, err := os.Lstat(gitPathOf(t, repo, "outgit/run-on-staged/journal.json"))
+	if err != nil {
+		t.Fatalf("journal path was removed: %v", err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("journal path mode = %v, want the injected obstruction directory", info.Mode())
+	}
 }

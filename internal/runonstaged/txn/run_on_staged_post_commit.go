@@ -13,6 +13,11 @@ import (
 	"github.com/outelier/core/lockx"
 )
 
+// writePostCommitJournal is the atomic journal write used once the destination
+// has been resolved. It is a variable so a deterministic fault can prove the
+// refusal path without relying on platform-specific write permissions.
+var writePostCommitJournal = persistJournal
+
 func indexModes(entries map[string]IndexEntry) map[string]string {
 	modes := make(map[string]string, len(entries))
 	for path, entry := range entries {
@@ -85,7 +90,7 @@ func PostCommit(ctx context.Context, repo gitx.Repository, export string, author
 	}
 	journal.PostCommitIndex = index
 	journal.PostCommitHead = head
-	if err := persistJournal(t.journalPath, journal); err != nil {
+	if err := writePostCommitJournal(t.journalPath, journal); err != nil {
 		return recoveryf("record post-commit destination: %v", err)
 	}
 	return t.finishPostCommit(ctx, journal)
@@ -144,10 +149,18 @@ func locateJournalTransaction(ctx context.Context, repo gitx.Repository) (*Trans
 		}
 		return nil, refuseStrandedTransactions(txnRoot)
 	}
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, recoveryf("cannot inspect regular journal at %s: %v", path, err)
+	if err := requireRegularJournal(path, info, err); err != nil {
+		return nil, err
 	}
 	return &Transaction{Repo: &repo, Root: repo.Root, journalPath: path}, nil
+}
+
+// requireRegularJournal accepts only a statted regular journal file.
+func requireRegularJournal(path string, info os.FileInfo, err error) error {
+	if err != nil || !info.Mode().IsRegular() {
+		return recoveryf("cannot inspect regular journal at %s: %v", path, err)
+	}
+	return nil
 }
 
 func (t *Transaction) acquireJournalLease() error {

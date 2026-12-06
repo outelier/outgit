@@ -34,6 +34,20 @@ func restoreConflictf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrRestoreConflict, fmt.Sprintf(format, args...))
 }
 
+// Fault-injection seams keep the operating-system and Git failure paths
+// deterministic on every host. Production always runs the real implementation;
+// a test replaces one value for a single call and restores it. These are
+// variables, not decisions, so they add no coverage outcomes.
+var (
+	mkdirAllFn         = os.MkdirAll
+	readFileFn         = os.ReadFile
+	hashFileFn         = hashFile
+	persistJournalFn   = persistJournal
+	syncDirIfExistsFn  = syncDirIfExists
+	snapshotWorktreeFn = (*Transaction).snapshotWorktree
+	fileModeFn         = (*Transaction).fileModeRespected
+)
+
 // Transaction is one effective-index transaction. A temporary commit leaves
 // its verified journal for the post-commit companion.
 //
@@ -113,7 +127,7 @@ func Begin(ctx context.Context, repo gitx.Repository, id string) (*Transaction, 
 	if err := admitMetadataLayout(repo, filepath.Dir(lockPath), filepath.Dir(journalPath), filepath.Dir(dir)); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(runOnStagedRoot, 0o755); err != nil {
+	if err := mkdirAllFn(runOnStagedRoot, 0o755); err != nil {
 		return nil, err
 	}
 
@@ -169,7 +183,7 @@ func Begin(ctx context.Context, repo gitx.Repository, id string) (*Transaction, 
 	if err != nil {
 		return nil, err
 	}
-	indexHash, err := hashFile(indexPath)
+	indexHash, err := hashFileFn(indexPath)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +266,7 @@ func (t *Transaction) Prepare(ctx context.Context, matched []string) (err error)
 			return recoveryf("matched path %q is already missing from the worktree; refusing to stage an old unstaged deletion", path)
 		}
 	}
-	t.modesOn, err = t.fileModeRespected(ctx)
+	t.modesOn, err = fileModeFn(t, ctx)
 	if err != nil {
 		return err
 	}
@@ -553,7 +567,7 @@ func (t *Transaction) RestoreUnstaged(ctx context.Context) error {
 			return recoveryf("restore prepared postimage for %q: %v; journal and backup preserved", partial.Path, err)
 		}
 	}
-	snapshot, err := t.snapshotWorktree(ctx, t.matched)
+	snapshot, err := snapshotWorktreeFn(t, ctx, t.matched)
 	if err != nil {
 		return err
 	}
@@ -857,7 +871,7 @@ func (t *Transaction) mergeHashes(ctx context.Context) (map[string]string, error
 }
 
 func (t *Transaction) backupIndex() error {
-	data, err := os.ReadFile(t.IndexPath)
+	data, err := readFileFn(t.IndexPath)
 	if errors.Is(err, os.ErrNotExist) {
 		data = nil
 	} else if err != nil {
@@ -882,7 +896,7 @@ func (t *Transaction) verifyIndexBackup() error {
 	if !info.Mode().IsRegular() {
 		return recoveryf("index backup %q is not a regular file; journal and transaction directory preserved", t.backupPath)
 	}
-	data, err := os.ReadFile(t.backupPath)
+	data, err := readFileFn(t.backupPath)
 	if err != nil {
 		return recoveryf("index backup %q cannot be read: %v; journal and transaction directory preserved", t.backupPath, err)
 	}
@@ -1029,7 +1043,7 @@ func (t *Transaction) persist(phase string, original, intended, verified *Checkp
 	journal.Intended = &intendedCheckpoint
 	verifiedCheckpoint := cloneCheckpoint(*verified)
 	journal.Verified = &verifiedCheckpoint
-	if err := persistJournal(t.journalPath, journal); err != nil {
+	if err := persistJournalFn(t.journalPath, journal); err != nil {
 		return err
 	}
 	t.phase = phase
@@ -1042,7 +1056,7 @@ func (t *Transaction) cleanup() error {
 	}
 	// Make the removal durable before the journal is deleted; the txn parent may
 	// not exist yet when preparation aborts very early.
-	if err := syncDirIfExists(filepath.Dir(t.Dir)); err != nil {
+	if err := syncDirIfExistsFn(filepath.Dir(t.Dir)); err != nil {
 		return err
 	}
 	if err := os.Remove(t.journalPath); err != nil && !errors.Is(err, os.ErrNotExist) {

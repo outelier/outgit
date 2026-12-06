@@ -39,6 +39,8 @@ const (
 	fakeGitPathOutputEnv = "OUTGIT_FAKE_GIT_PATH_OUTPUT"
 	fakeGitExitEnv       = "OUTGIT_FAKE_GIT_EXIT"
 	fakeGitOriginalPath  = "OUTGIT_FAKE_GIT_ORIGINAL_PATH"
+	fakeGitSealFileEnv   = "OUTGIT_FAKE_GIT_SEAL_FILE"
+	fakeGitSealDirEnv    = "OUTGIT_FAKE_GIT_SEAL_DIR"
 )
 
 var (
@@ -242,7 +244,7 @@ func runFakeGit(args []string) int {
 				return 1
 			}
 		}
-	case "fail-at", "bogus-at", "chmod-at", "obstruct-at":
+	case "fail-at", "bogus-at", "chmod-at", "obstruct-at", "seal-at":
 		target := 2
 		if value, err := strconv.Atoi(os.Getenv(fakeGitCountEnv)); err == nil && value > 0 {
 			target = value
@@ -296,6 +298,20 @@ func runFakeGit(args []string) int {
 					return 1
 				}
 				return 0
+			case "seal-at":
+				// Make the journal file read-only and its directory unwritable so
+				// the next publication fails on every host: Windows refuses to
+				// rename over a read-only destination, and Unix refuses to create
+				// the temporary in an unwritable directory. The matched command
+				// still delegates to the real Git below.
+				if err := os.Chmod(os.Getenv(fakeGitSealFileEnv), 0o444); err != nil {
+					fmt.Fprintf(os.Stderr, "fake git seal file: %v\n", err)
+					return 1
+				}
+				if err := os.Chmod(os.Getenv(fakeGitSealDirEnv), 0o555); err != nil {
+					fmt.Fprintf(os.Stderr, "fake git seal dir: %v\n", err)
+					return 1
+				}
 			}
 		}
 	}
@@ -345,6 +361,8 @@ func fixtureEnvKey(key string) bool {
 		fakeGitPathOutputEnv,
 		fakeGitExitEnv,
 		fakeGitOriginalPath,
+		fakeGitSealFileEnv,
+		fakeGitSealDirEnv,
 	} {
 		if key == candidate || (runtime.GOOS == "windows" && strings.EqualFold(key, candidate)) {
 			return true

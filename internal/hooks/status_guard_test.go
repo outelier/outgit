@@ -1,9 +1,11 @@
 package hooks
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -59,6 +61,57 @@ func TestStatusSurfacesCompanionHookReadFailure(t *testing.T) {
 	if statuses != nil {
 		t.Fatalf("Status() statuses = %#v, want nil on error", statuses)
 	}
+}
+
+// TestStatusSurfacesInspectionFailures covers both inspection error returns
+// without relying on POSIX permission denial.
+func TestStatusSurfacesInspectionFailures(t *testing.T) {
+	t.Run("supported", func(t *testing.T) {
+		repo, _ := testRepository(t)
+		replaceInspectionSnapshot(t, func(dir, name string, read bool) (fileSnapshot, error) {
+			if name == "pre-commit" {
+				return fileSnapshot{}, errors.New("injected inspection failure")
+			}
+			return snapshot(dir, name, read)
+		})
+
+		statuses, err := (Store{Repo: &repo}).Status(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "injected inspection failure") {
+			t.Fatalf("Status() error = %v, want the injected inspection failure", err)
+		}
+		if statuses != nil {
+			t.Fatalf("Status() statuses = %#v, want nil on error", statuses)
+		}
+	})
+
+	t.Run("companion", func(t *testing.T) {
+		repo, _ := testRepository(t)
+		store := Store{Repo: &repo}
+		if _, err := store.InstallCompanion(t.Context(), CompanionPostCommit, testBinary(t)); err != nil {
+			t.Fatal(err)
+		}
+		replaceInspectionSnapshot(t, func(dir, name string, read bool) (fileSnapshot, error) {
+			if name == string(CompanionPostCommit) {
+				return fileSnapshot{}, errors.New("injected inspection failure")
+			}
+			return snapshot(dir, name, read)
+		})
+
+		statuses, err := store.Status(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "injected inspection failure") {
+			t.Fatalf("Status() error = %v, want the injected inspection failure", err)
+		}
+		if statuses != nil {
+			t.Fatalf("Status() statuses = %#v, want nil on error", statuses)
+		}
+	})
+}
+
+func replaceInspectionSnapshot(t *testing.T, replacement func(string, string, bool) (fileSnapshot, error)) {
+	t.Helper()
+	previous := snapshotHookFile
+	snapshotHookFile = replacement
+	t.Cleanup(func() { snapshotHookFile = previous })
 }
 
 // TestStatusReportsDualOwnedHooksWithInternalCompanion guards the status view

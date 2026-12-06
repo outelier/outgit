@@ -166,10 +166,18 @@ func checkIndexFile(path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
+	if err := validateIndexMode(path, info.Mode()); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateIndexMode rejects a symlink or any non-regular effective index.
+func validateIndexMode(path string, mode os.FileMode) error {
+	if mode&os.ModeSymlink != 0 {
 		return recoveryf("effective index %q is a symlink", path)
 	}
-	if !info.Mode().IsRegular() {
+	if !mode.IsRegular() {
 		return recoveryf("effective index %q is not a regular file", path)
 	}
 	return nil
@@ -289,12 +297,21 @@ func (t *Transaction) validateWorktreePaths(matched []string) error {
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return recoveryf("matched path %q is a symlink", path)
+		if err := validateWorktreeMode(path, info.Mode()); err != nil {
+			return err
 		}
-		if !info.Mode().IsRegular() {
-			return recoveryf("matched path %q is not a regular file", path)
-		}
+	}
+	return nil
+}
+
+// validateWorktreeMode rejects a matched path that is a symlink or any
+// non-regular file.
+func validateWorktreeMode(path string, mode os.FileMode) error {
+	if mode&os.ModeSymlink != 0 {
+		return recoveryf("matched path %q is a symlink", path)
+	}
+	if !mode.IsRegular() {
+		return recoveryf("matched path %q is not a regular file", path)
 	}
 	return nil
 }

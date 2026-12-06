@@ -203,11 +203,17 @@ func publishTempFile(path, tempPath string, file tempFile, data []byte) error {
 
 // writeFileAtomic syncs a private temporary file before publishing it.
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileAtomicWith(path, data, os.CreateTemp)
+}
+
+// writeFileAtomicWith publishes through a caller-supplied temporary-file
+// creator so a failed create is reported instead of leaving a partial target.
+func writeFileAtomicWith(path string, data []byte, createTemp func(string, string) (*os.File, error)) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(dir, ".run-on-staged-write-*")
+	temp, err := createTemp(dir, ".run-on-staged-write-*")
 	if err != nil {
 		return err
 	}

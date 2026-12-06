@@ -342,6 +342,10 @@ type fileSnapshot struct {
 	data []byte
 }
 
+// snapshotHookFile is the inspection snapshot. Tests replace it to exercise
+// read failures on platforms where file permissions do not deny reads.
+var snapshotHookFile = snapshot
+
 func snapshot(dir, name string, read bool) (fileSnapshot, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -412,7 +416,7 @@ func (s *storeState) inspect(name string, internal bool) (Status, fileSnapshot, 
 	status := Status{Name: name, Internal: internal}
 	record, recorded := s.registry.Hooks[name]
 	matchingPath := recorded && samePath(record.HooksPath, s.hooks)
-	entry, err := snapshot(s.hooks, name, matchingPath)
+	entry, err := snapshotHookFile(s.hooks, name, matchingPath)
 	if err != nil {
 		return status, entry, fmt.Errorf("inspect hook %q: %w", name, err)
 	}

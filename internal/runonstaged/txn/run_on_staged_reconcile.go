@@ -379,6 +379,19 @@ type worktreeSnapshot struct {
 	Perms    map[string]string
 }
 
+// snapshotKind refuses a matched path whose Lstat mode is a symlink or any
+// other nonregular object. It is pure with respect to the mode so both
+// structural refusals are testable on either host.
+func snapshotKind(path string, mode os.FileMode) error {
+	if mode&os.ModeSymlink != 0 {
+		return recoveryf("matched path %q is a symlink", path)
+	}
+	if !mode.IsRegular() {
+		return recoveryf("matched path %q is not a regular file", path)
+	}
+	return nil
+}
+
 // snapshotWorktree observes every matched worktree path in one walk: the content
 // is hashed through Git's raw object format, and the Git mode
 // (100755/100644/empty) and exact permission bits come from the same Lstat. A
@@ -402,11 +415,8 @@ func (t *Transaction) snapshotWorktree(ctx context.Context, paths []string) (wor
 		if err != nil {
 			return worktreeSnapshot{}, err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return worktreeSnapshot{}, recoveryf("matched path %q is a symlink", path)
-		}
-		if !info.Mode().IsRegular() {
-			return worktreeSnapshot{}, recoveryf("matched path %q is not a regular file", path)
+		if err := snapshotKind(path, info.Mode()); err != nil {
+			return worktreeSnapshot{}, err
 		}
 		output, err := t.git(ctx, nil, "", "hash-object", "--no-filters", "--", path)
 		if err != nil {
@@ -546,20 +556,24 @@ func (t *Transaction) verifyIndexModes(ctx context.Context, expected map[string]
 // the real implementations; tests can supply a step that fails so each genuine
 // publication failure is exercised without a global hook.
 type restoreSteps struct {
-	prepare func(file restoreFile, tempPath string, perm os.FileMode) error
-	rename  func(tempPath, dest string) error
-	link    func(tempPath, dest string) error
-	remove  func(tempPath, dest string, perm os.FileMode) error
-	syncDir func(dirs []string) error
+	mkdir      func(path string, perm os.FileMode) error
+	createTemp func(dir, pattern string) (*os.File, error)
+	prepare    func(file restoreFile, tempPath string, perm os.FileMode) error
+	rename     func(tempPath, dest string) error
+	link       func(tempPath, dest string) error
+	remove     func(tempPath, dest string, perm os.FileMode) error
+	syncDir    func(dirs []string) error
 }
 
 func (t *Transaction) restoreBlob(ctx context.Context, oid, path string, perm os.FileMode, expectedBefore string) error {
 	return t.restoreBlobWith(ctx, oid, path, perm, expectedBefore, restoreSteps{
-		prepare: prepareRestoreTemp,
-		rename:  renameReplacement,
-		link:    linkNoClobber,
-		remove:  removeRestoreTemp,
-		syncDir: syncDirs,
+		mkdir:      os.MkdirAll,
+		createTemp: os.CreateTemp,
+		prepare:    prepareRestoreTemp,
+		rename:     renameReplacement,
+		link:       linkNoClobber,
+		remove:     removeRestoreTemp,
+		syncDir:    syncDirs,
 	})
 }
 
@@ -589,10 +603,18 @@ func (t *Transaction) restoreBlobWith(ctx context.Context, oid, path string, per
 	if err := check("before publishing"); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
+	mkdir := steps.mkdir
+	if mkdir == nil {
+		mkdir = os.MkdirAll
+	}
+	if err := mkdir(filepath.Dir(absolute), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(absolute), ".run-on-staged-restore-*")
+	createTemp := steps.createTemp
+	if createTemp == nil {
+		createTemp = os.CreateTemp
+	}
+	temp, err := createTemp(filepath.Dir(absolute), ".run-on-staged-restore-*")
 	if err != nil {
 		return err
 	}

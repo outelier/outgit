@@ -67,12 +67,21 @@ func validatePhysicalDirectories(anchor, relative string) error {
 		if err != nil {
 			return recoveryf("inspect directory %q: %v", current, err)
 		}
-		if info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeIrregular != 0 {
-			return recoveryf("directory path %q is a symlink, junction, or reparse point", current)
+		if err := validateDirectoryMode(current, info.Mode()); err != nil {
+			return err
 		}
-		if !info.IsDir() {
-			return recoveryf("path %q is not a directory", current)
-		}
+	}
+	return nil
+}
+
+// validateDirectoryMode fails closed for a symlink, junction, reparse point, or
+// any entry that is not a real directory.
+func validateDirectoryMode(path string, mode os.FileMode) error {
+	if mode&os.ModeSymlink != 0 || mode&os.ModeIrregular != 0 {
+		return recoveryf("directory path %q is a symlink, junction, or reparse point", path)
+	}
+	if !mode.IsDir() {
+		return recoveryf("path %q is not a directory", path)
 	}
 	return nil
 }

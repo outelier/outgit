@@ -31,15 +31,11 @@ func (t *Transaction) compareAndUpdateIndex(ctx context.Context, compare func(co
 	cmd.Dir = t.Root
 	cmd.Env = append(cmd.Environ(), "GIT_DIR="+t.Repo.GitDir, "GIT_WORK_TREE="+t.Root, "GIT_INDEX_FILE="+t.IndexPath,
 		"GIT_TERMINAL_PROMPT=0", "GIT_TRACE2_EVENT=1", "GIT_TRACE2_EVENT_NESTING=10")
-	input, err := cmd.StdinPipe()
+	input, trace, err := indexUpdatePipes(cmd)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = input.Close() }()
-	trace, err := cmd.StderrPipe()
-	if err != nil {
-		return err
-	}
 	defer func() { _ = trace.Close() }()
 	if err := cmd.Start(); err != nil {
 		return recoveryf("start Git index update: %v", err)
@@ -87,6 +83,21 @@ func (t *Transaction) compareAndUpdateIndex(ctx context.Context, compare func(co
 		return recoveryf("Git could not publish the compared index update; inspect the destination and retry after any Git writer finishes: %v", err)
 	}
 	return nil
+}
+
+// indexUpdatePipes opens Git's stdin and trace stderr before it starts, so a
+// failure leaves no open pipe behind.
+func indexUpdatePipes(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, error) {
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	trace, err := cmd.StderrPipe()
+	if err != nil {
+		_ = input.Close()
+		return nil, nil, err
+	}
+	return input, trace, nil
 }
 
 func gitReadIndex(trace io.Reader, index string) bool {
