@@ -87,6 +87,7 @@ func requireRecoveryWriteUntouched(t *testing.T, indexPath, journalPath string, 
 // matched entry, absent backup, object-ID disagreement, and invalid permission
 // evidence refusals before any index or worktree write.
 func TestRollbackComparisonRefusesIncompleteBackupEvidence(t *testing.T) {
+	parallelLeaseTest(t)
 	ctx := context.Background()
 	cases := []struct {
 		name   string
@@ -212,6 +213,7 @@ func TestRollbackComparisonRefusesIndexReadFailures(t *testing.T) {
 // TestRollbackComparisonCompareRefusesDrift covers the verification closure:
 // an unproven verified task entry, worktree drift, and effective-index drift.
 func TestRollbackComparisonCompareRefusesDrift(t *testing.T) {
+	parallelLeaseTest(t)
 	ctx := context.Background()
 	cases := []struct {
 		name   string
@@ -272,6 +274,7 @@ func TestRollbackComparisonCompareRefusesUnreadableIndex(t *testing.T) {
 // TestRollbackComparisonReturnsOriginalEntries proves the comparator resolves
 // the staged backup entries it will publish back to the index.
 func TestRollbackComparisonReturnsOriginalEntries(t *testing.T) {
+	parallelLeaseTest(t)
 	_, tr, _ := recoveryReady(t)
 	compare, err := tr.rollbackComparison(context.Background())
 	if err != nil {
@@ -293,6 +296,7 @@ func TestRollbackComparisonReturnsOriginalEntries(t *testing.T) {
 // TestRestoreWithJournalRefusesJournalPersistence proves a failed first journal
 // write stops before the index comparator runs and leaves all evidence intact.
 func TestRestoreWithJournalRefusesJournalPersistence(t *testing.T) {
+	parallelLeaseTest(t)
 	_, tr, journal := recoveryReady(t)
 	indexBefore := fileBytes(t, tr.IndexPath)
 	originalJournal := tr.journalPath
@@ -338,6 +342,7 @@ func TestRestoreWithJournalPreservesEvidenceOnWriterContention(t *testing.T) {
 // worktree mismatch after the restoring phase is durable refuses without writing
 // the index or discarding evidence.
 func TestRestoreWithJournalRefusesVerificationWithoutIndexWrite(t *testing.T) {
+	parallelLeaseTest(t)
 	root, tr, journal := recoveryReady(t)
 	writeTestFile(t, root, "a.txt", "drifted\n")
 	indexBefore := fileBytes(t, tr.IndexPath)
@@ -498,6 +503,7 @@ func TestRestoreWithJournalPreservesEvidenceOnObservationFailure(t *testing.T) {
 // journal failure after the recovered index observation. The first durable
 // restoring journal remains, and the restored index and backup survive.
 func TestRestoreWithJournalPreservesEvidenceOnSecondPersistenceFailure(t *testing.T) {
+	parallelLeaseTest(t)
 	_, tr, journal := recoveryReady(t)
 	compare, err := tr.rollbackComparison(context.Background())
 	if err != nil {
@@ -538,6 +544,7 @@ func TestRestoreWithJournalPreservesEvidenceOnSecondPersistenceFailure(t *testin
 // TestRestoreWithJournalRefusesChangedHeadWithoutIndexWrite covers the protected
 // HEAD proof after the restoring phase is durable and no index write is needed.
 func TestRestoreWithJournalRefusesChangedHeadWithoutIndexWrite(t *testing.T) {
+	parallelLeaseTest(t)
 	_, tr, journal := recoveryReady(t)
 	runGit(t, *tr.Repo, "commit", "-m", "foreign head")
 	indexBefore := fileBytes(t, tr.IndexPath)
@@ -563,6 +570,7 @@ func TestRestoreWithJournalRefusesChangedHeadWithoutIndexWrite(t *testing.T) {
 // recorded permission while restoring the original worktree. The index is not
 // written and the durable restoring evidence survives.
 func TestRestoreWithJournalRefusesUnavailableOriginalEvidence(t *testing.T) {
+	parallelLeaseTest(t)
 	_, tr, journal := recoveryReady(t)
 	tr.Original.Perms = cloneMap(tr.Original.Perms)
 	delete(tr.Original.Perms, "a.txt")
@@ -764,6 +772,7 @@ func TestObserveRecoveredIndexRefusesUnprovenIndex(t *testing.T) {
 // and original object IDs become the new verified checkpoint only after the
 // index and unrelated-entry proofs succeed.
 func TestObserveRecoveredIndexRecordsRecoveredDigest(t *testing.T) {
+	parallelLeaseTest(t)
 	_, tr, _ := recoveryReady(t)
 	restoreOriginalIndex(t, tr)
 	digest, err := hashFile(tr.IndexPath)

@@ -25,10 +25,7 @@ var phaseMatched = []string{"a.txt"}
 func phasePrepared(t *testing.T, id string) (string, gitx.Repository, *Transaction) {
 	t.Helper()
 	ctx := context.Background()
-	root, repo := testRepo(t)
-	writeTestFile(t, root, "a.txt", "original\n")
-	writeTestFile(t, root, "b.txt", "unrelated\n")
-	stage(t, repo, "a.txt", "b.txt")
+	root, repo := seedRepository(t, seedStagedOriginal)
 
 	tx, err := Begin(ctx, repo, id)
 	if err != nil {
@@ -49,10 +46,7 @@ func phasePrepared(t *testing.T, id string) (string, gitx.Repository, *Transacti
 func phaseVerified(t *testing.T, id string) (string, gitx.Repository, *Transaction) {
 	t.Helper()
 	ctx := context.Background()
-	root, repo := testRepo(t)
-	writeTestFile(t, root, "a.txt", "original\n")
-	stage(t, repo, "a.txt")
-	runGit(t, repo, "commit", "-m", "base")
+	root, repo := seedRepository(t, seedCommittedOriginal)
 
 	tx, err := Begin(ctx, repo, id)
 	if err != nil {

@@ -111,12 +111,8 @@ func TestBeginRejectsBranchResolutionFailure(t *testing.T) {
 func restageFingerprintFixture(t *testing.T, id string) (gitx.Repository, *Transaction) {
 	t.Helper()
 	ctx := context.Background()
-	root, repo := testRepo(t)
-	writeTestFile(t, root, "a.txt", "original\n")
-	stage(t, repo, "a.txt")
-	runGit(t, repo, "commit", "-m", "base")
+	root, repo := seedRepository(t, seedCommittedOriginal)
 	runGit(t, repo, "config", "core.filemode", "false")
-
 	tx, err := Begin(ctx, repo, id)
 	if err != nil {
 		t.Fatal(err)

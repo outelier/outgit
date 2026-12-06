@@ -35,10 +35,7 @@ func interruptedRestage(t *testing.T) (string, gitx.Repository, *Transaction) {
 
 func interruptedRestageWithFlags(t *testing.T, preserveFlag bool) (string, gitx.Repository, *Transaction) {
 	t.Helper()
-	root, repo := testRepo(t)
-	writeTestFile(t, root, "a.txt", "staged\n")
-	writeTestFile(t, root, "b.txt", "unrelated staged\n")
-	stage(t, repo, "a.txt", "b.txt")
+	root, repo := seedRepository(t, seedStagedRestage)
 	if preserveFlag {
 		runGit(t, repo, "update-index", "--assume-unchanged", "b.txt")
 	}
@@ -71,6 +68,7 @@ func interruptedRestageWithFlags(t *testing.T, preserveFlag bool) (string, gitx.
 }
 
 func TestRecoverRestoresIndexAfterInterruptedRestage(t *testing.T) {
+	parallelLeaseTest(t)
 	root, repo, tx := interruptedRestageWithFlags(t, true)
 	unrelated := runGit(t, repo, "ls-files", "-v", "-s", "--", "b.txt")
 	got, err := Recover(t.Context(), repo, false)
@@ -95,6 +93,7 @@ func TestRecoverRestoresIndexAfterInterruptedRestage(t *testing.T) {
 }
 
 func TestRecoverRefusesForeignIndexChange(t *testing.T) {
+	parallelLeaseTest(t)
 	root, repo, tx := interruptedRestage(t)
 	writeTestFile(t, root, "b.txt", "foreign\n")
 	stage(t, repo, "b.txt")
@@ -110,6 +109,7 @@ func TestRecoverRefusesForeignIndexChange(t *testing.T) {
 }
 
 func TestRecoverDryRunNeverCreatesLease(t *testing.T) {
+	parallelLeaseTest(t)
 	root, repo, tx := interruptedRestage(t)
 	lock := filepath.Join(filepath.Dir(tx.journalPath), "lock")
 	if err := os.Remove(lock); err != nil {
@@ -130,6 +130,7 @@ func TestRecoverDryRunNeverCreatesLease(t *testing.T) {
 }
 
 func TestRecoverRefusesLiveLease(t *testing.T) {
+	parallelLeaseTest(t)
 	_, repo, tx := interruptedRestage(t)
 	lock := filepath.Join(filepath.Dir(tx.journalPath), "lock")
 	lease, err := lockx.Acquire(lock)
@@ -150,6 +151,7 @@ func TestRecoverRefusesLiveLease(t *testing.T) {
 }
 
 func TestRecoverCleansUpAfterProvenNoMutation(t *testing.T) {
+	parallelLeaseTest(t)
 	_, repo := testRepo(t)
 	tx, err := Begin(t.Context(), repo, "before-backup")
 	if err != nil {

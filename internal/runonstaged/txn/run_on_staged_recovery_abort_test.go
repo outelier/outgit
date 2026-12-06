@@ -12,13 +12,8 @@ import (
 
 func verifiedAbortFixture(t *testing.T) (gitx.Repository, *Transaction, Journal) {
 	t.Helper()
-	root, repo := testRepo(t)
+	root, repo := seedRepository(t, seedCommittedBase)
 	paths := []string{"a.txt", "b.txt"}
-	for _, path := range paths {
-		writeTestFile(t, root, path, "base\n")
-	}
-	stage(t, repo, paths...)
-	runGit(t, repo, "commit", "-m", "base")
 	for _, path := range paths {
 		writeTestFile(t, root, path, "original\n")
 	}

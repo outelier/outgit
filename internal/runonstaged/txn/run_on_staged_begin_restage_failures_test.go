@@ -21,10 +21,7 @@ import (
 // returns the repository plus the path where Begin would write its journal.
 func beginFixture(t *testing.T) (gitx.Repository, string) {
 	t.Helper()
-	root, repo := testRepo(t)
-	writeTestFile(t, root, "a.txt", "original\n")
-	stage(t, repo, "a.txt")
-	runGit(t, repo, "commit", "-m", "base")
+	_, repo := seedRepository(t, seedCommittedOriginal)
 	return repo, journalPath(t, repo)
 }
 
@@ -93,10 +90,7 @@ func TestBeginRejectsGitPathAndMergeMetadataFailures(t *testing.T) {
 func restageFixture(t *testing.T, id string) (gitx.Repository, *Transaction) {
 	t.Helper()
 	ctx := context.Background()
-	root, repo := testRepo(t)
-	writeTestFile(t, root, "a.txt", "original\n")
-	stage(t, repo, "a.txt")
-	runGit(t, repo, "commit", "-m", "base")
+	root, repo := seedRepository(t, seedCommittedOriginal)
 
 	tx, err := Begin(ctx, repo, id)
 	if err != nil {

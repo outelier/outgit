@@ -64,7 +64,15 @@ func TestMain(m *testing.M) {
 	if fakeGitSetupErr == nil {
 		fakeGitExecutableDir, fakeGitSetupErr = copyTestExecutable()
 	}
+	if fakeGitSetupErr == nil {
+		fakeGitSetupErr = prepareFixtureSeeds()
+	}
+	if fakeGitSetupErr != nil {
+		fmt.Fprintln(os.Stderr, fakeGitSetupErr)
+		os.Exit(1)
+	}
 	code := m.Run()
+	cleanupFixtureSeeds()
 	if fakeGitExecutableDir != "" {
 		_ = os.RemoveAll(fakeGitExecutableDir)
 	}

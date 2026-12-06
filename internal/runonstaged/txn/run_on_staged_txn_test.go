@@ -21,7 +21,7 @@ import (
 
 func testRepo(t *testing.T) (string, gitx.Repository) {
 	t.Helper()
-	dir := t.TempDir()
+	dir := txnTempDir(t)
 	if out, err := exec.CommandContext(t.Context(), "git", "init", "--quiet", "--template=", dir).CombinedOutput(); err != nil {
 		t.Fatalf("init transaction fixture: %v\n%s", err, out)
 	}
@@ -41,6 +41,22 @@ func testRepo(t *testing.T) (string, gitx.Repository) {
 		t.Fatal(err)
 	}
 	return dir, gitx.Repository{Root: root, GitDir: gitDir, IndexPath: filepath.Join(gitDir, "index")}
+}
+
+func txnTempDir(t *testing.T) string {
+	t.Helper()
+	// Coverage builds nest named test directories deeply enough to exhaust
+	// Git for Windows' path budget before a fixture reaches its assertion.
+	dir, err := os.MkdirTemp("", "ogt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Errorf("remove transaction fixture: %v", err)
+		}
+	})
+	return dir
 }
 
 func runGit(t *testing.T, repo gitx.Repository, argv ...string) []byte {

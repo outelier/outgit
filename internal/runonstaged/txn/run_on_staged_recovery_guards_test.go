@@ -82,6 +82,7 @@ func requireRecoveryGuardPreserved(t *testing.T, journalPath, backupPath, indexP
 }
 
 func TestRecoverRefusesPreparedStateDrift(t *testing.T) {
+	parallelLeaseTest(t)
 	for _, stageChange := range []bool{false, true} {
 		name := "worktree"
 		if stageChange {
@@ -105,6 +106,7 @@ func TestRecoverRefusesPreparedStateDrift(t *testing.T) {
 }
 
 func TestRecoverRefusesUnusableRestagingEvidence(t *testing.T) {
+	parallelLeaseTest(t)
 	for _, mode := range []string{"index_lock", "backup_checksum", "missing_verified_oid"} {
 		t.Run(mode, func(t *testing.T) {
 			root, repo, tx := interruptedRestage(t)
@@ -162,6 +164,7 @@ func TestRecoverRefusesRedirectedTransactionRootWithoutJournal(t *testing.T) {
 }
 
 func TestRecoverRejectsUnknownPhase(t *testing.T) {
+	parallelLeaseTest(t)
 	for _, dry := range []bool{false, true} {
 		name := "live"
 		if dry {
@@ -206,6 +209,7 @@ func TestRecoverRejectsMissingJournalWithTransactionDirectory(t *testing.T) {
 }
 
 func TestRecoverRejectsInvalidJournalDiagnostics(t *testing.T) {
+	parallelLeaseTest(t)
 	cases := []struct {
 		name   string
 		mutate func(*Journal)
@@ -231,6 +235,7 @@ func TestRecoverRejectsInvalidJournalDiagnostics(t *testing.T) {
 }
 
 func TestRecoverRejectsMismatchedJournalIdentity(t *testing.T) {
+	parallelLeaseTest(t)
 	cases := []struct {
 		name   string
 		mutate func(*Journal)
@@ -256,6 +261,7 @@ func TestRecoverRejectsMismatchedJournalIdentity(t *testing.T) {
 }
 
 func TestRecoverCommittedCleanup(t *testing.T) {
+	parallelLeaseTest(t)
 	t.Run("dry", func(t *testing.T) {
 		_, repo, tx := interruptedRestage(t)
 		mutateRecoveryGuardJournal(t, tx.journalPath, func(j *Journal) { j.Phase = PhaseCommitted })
@@ -289,6 +295,7 @@ func TestRecoverCommittedCleanup(t *testing.T) {
 }
 
 func TestRecoverPreparedCleanup(t *testing.T) {
+	parallelLeaseTest(t)
 	t.Run("dry", func(t *testing.T) {
 		root, repo, tx := prepareRecoveryGuardFixture(t)
 		journal, index := fileBytes(t, tx.journalPath), fileBytes(t, repo.IndexPath)
@@ -326,6 +333,7 @@ func TestRecoverPreparedCleanup(t *testing.T) {
 }
 
 func TestRecoverPreparedRefusesBackupDamage(t *testing.T) {
+	parallelLeaseTest(t)
 	cases := []struct {
 		name     string
 		damage   func(t *testing.T, backupPath string)
@@ -372,6 +380,7 @@ func TestRecoverPreparedRefusesBackupDamage(t *testing.T) {
 // TestRecoverPreparedWithoutMatchedPathsCleansUp exercises the short-circuit
 // where zero matched paths let recovery skip a backup that never mattered.
 func TestRecoverPreparedWithoutMatchedPathsCleansUp(t *testing.T) {
+	parallelLeaseTest(t)
 	_, repo := testRepo(t)
 	tx, err := Begin(t.Context(), repo, "empty-prepared-recovery-guard")
 	if err != nil {
@@ -396,6 +405,7 @@ func TestRecoverPreparedWithoutMatchedPathsCleansUp(t *testing.T) {
 }
 
 func TestRecoverEffectiveIndexRoleGuard(t *testing.T) {
+	parallelLeaseTest(t)
 	cases := []struct {
 		name string
 		role string
@@ -421,6 +431,7 @@ func TestRecoverEffectiveIndexRoleGuard(t *testing.T) {
 }
 
 func TestRecoverEffectiveIndexPathGuards(t *testing.T) {
+	parallelLeaseTest(t)
 	unsafe := []struct {
 		name string
 		path func(string) string
@@ -466,6 +477,7 @@ func TestRecoverEffectiveIndexPathGuards(t *testing.T) {
 }
 
 func TestRecoverEffectiveIndexMatchedPathGuards(t *testing.T) {
+	parallelLeaseTest(t)
 	cases := []struct {
 		name  string
 		files []string
@@ -492,6 +504,7 @@ func TestRecoverEffectiveIndexMatchedPathGuards(t *testing.T) {
 }
 
 func TestRecoverEffectiveIndexCheckpointGuards(t *testing.T) {
+	parallelLeaseTest(t)
 	cases := []struct {
 		name   string
 		mutate func(*Journal)
@@ -518,6 +531,7 @@ func TestRecoverEffectiveIndexCheckpointGuards(t *testing.T) {
 // TestRecoverEffectiveIndexComparisonPreparation covers the durable proof
 // checked before a rollback comparator can be returned.
 func TestRecoverEffectiveIndexComparisonPreparation(t *testing.T) {
+	parallelLeaseTest(t)
 	t.Run("backup_missing_matched_entry", func(t *testing.T) {
 		_, repo, tx := interruptedRestage(t)
 		if err := os.Remove(tx.backupPath); err != nil {
@@ -574,6 +588,7 @@ func TestRecoverEffectiveIndexComparisonPreparation(t *testing.T) {
 }
 
 func TestRecoverEffectiveIndexOriginalObjectGuards(t *testing.T) {
+	parallelLeaseTest(t)
 	cases := []struct {
 		name     string
 		mutate   func(*Journal)
@@ -606,6 +621,7 @@ func TestRecoverEffectiveIndexOriginalObjectGuards(t *testing.T) {
 }
 
 func TestRecoverRefusesForeignWorktreeAndProtectedState(t *testing.T) {
+	parallelLeaseTest(t)
 	t.Run("foreign_worktree", func(t *testing.T) {
 		root, repo, tx := interruptedRestage(t)
 		writeTestFile(t, root, "a.txt", "foreign worktree\n")
@@ -854,6 +870,7 @@ func TestRecoverPostCommitComparisonPreparation(t *testing.T) {
 // TestRecoverJournalCommittedCleanupDirect calls the phase switch and cleanup
 // helper directly, proving the committed branch never reads a journaled backup.
 func TestRecoverJournalCommittedCleanupDirect(t *testing.T) {
+	parallelLeaseTest(t)
 	_, _, tx := interruptedRestage(t)
 	if err := os.Remove(tx.backupPath); err != nil {
 		t.Fatal(err)
