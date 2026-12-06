@@ -68,7 +68,9 @@ func TestParseIndexEntriesRejectsMalformedGitRecords(t *testing.T) {
 // the malformed record only for that command; every other invocation delegates
 // to real Git.
 func TestValidateIndexFlagsRejectsMalformedRecords(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
+	_, repo := testRepo(t)
+	tx := &Transaction{Repo: &repo, Root: repo.Root, IndexPath: repo.IndexPath}
 	cases := []struct {
 		name string
 		oid  string
@@ -78,7 +80,6 @@ func TestValidateIndexFlagsRejectsMalformedRecords(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, tx := phasePrepared(t, "flags-malformed-"+strings.ReplaceAll(tc.name, " ", "-"))
 			installFakeGit(t, "bogus-oid", fakeGitCommand("ls-files", "-v", "-z"), map[string]string{fakeGitOIDEnv: tc.oid})
 
 			err := tx.validateIndexFlags(ctx, phaseMatched)
