@@ -1,0 +1,3 @@
+#!/bin/sh
+# Git entrypoint. Validation lives in the sibling scripts directory.
+exec "$(dirname -- "$0")/../scripts/check-commits" "$@"

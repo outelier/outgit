@@ -1,0 +1,786 @@
+package hooks
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/outelier/core/gitx"
+	"github.com/outelier/core/lockx"
+)
+
+func testRepository(t *testing.T) (gitx.Repository, string) {
+	t.Helper()
+	root := t.TempDir()
+	if err := runGit(root, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := gitx.Discover(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo, root
+}
+
+func runGit(dir string, args ...string) error {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	return cmd.Run()
+}
+
+func testBinary(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "outgit-bin")
+	if err := os.WriteFile(path, []byte("binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestInstallRefusesForeignHookBeforeWritingAnything(t *testing.T) {
+	repo, _ := testRepository(t)
+	hooksPath := filepath.Join(repo.GitDir, "hooks")
+	foreign := []byte("#!/bin/sh\necho foreign\n")
+	if err := os.WriteFile(filepath.Join(hooksPath, "pre-commit"), foreign, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	if err == nil || !strings.Contains(err.Error(), "foreign") {
+		t.Fatalf("Install error = %v, want foreign refusal", err)
+	}
+	got, readErr := os.ReadFile(filepath.Join(hooksPath, "pre-commit"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !reflect.DeepEqual(got, foreign) {
+		t.Fatalf("foreign hook changed: %q", got)
+	}
+}
+
+func TestInstallOwnsAndUninstallRemoves(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+
+	statuses, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 1 || statuses[0].State != "owned" || !statuses[0].Owned {
+		t.Fatalf("install statuses = %#v", statuses)
+	}
+	wrapper, err := os.ReadFile(filepath.Join(repo.GitDir, "hooks", "pre-commit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(wrapper), "#!/bin/sh\n# managed by outgit; do not edit\n") {
+		t.Fatalf("wrapper header = %q", wrapper)
+	}
+
+	statuses, err = store.Uninstall(context.Background(), []string{"pre-commit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 1 || statuses[0].State != "absent" {
+		t.Fatalf("uninstall statuses = %#v", statuses)
+	}
+	if _, err := os.Stat(filepath.Join(repo.GitDir, "hooks", "pre-commit")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("hook stat error = %v, want not exist", err)
+	}
+}
+
+func TestModifiedOwnedHookIsDriftedAndRefused(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo.GitDir, "hooks", "pre-commit")
+	if err := os.WriteFile(path, []byte("modified\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := store.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 1 || statuses[0].State != "drifted" || !statuses[0].Drifted {
+		t.Fatalf("status = %#v", statuses)
+	}
+	if _, err := store.Uninstall(context.Background(), []string{"pre-commit"}); err == nil {
+		t.Fatal("Uninstall unexpectedly removed drifted hook")
+	}
+}
+
+func TestInstallIdempotentForUnchangedWrapper(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	binary := testBinary(t)
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo.GitDir, "hooks", "pre-commit")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatal("idempotent install changed wrapper bytes")
+	}
+}
+
+func TestStatusJSONExactShape(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(context.Background(), []string{"pre-push", "pre-commit"}, testBinary(t)); err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := store.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sort.SliceIsSorted(statuses, func(i, j int) bool { return statuses[i].Name < statuses[j].Name }) {
+		t.Fatalf("statuses not sorted: %#v", statuses)
+	}
+	payload, err := json.Marshal(struct {
+		SchemaVersion int      `json:"schema_version"`
+		Hooks         []Status `json:"hooks"`
+	}{1, statuses})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"schema_version":1`) || !strings.Contains(string(payload), `"internal":false`) {
+		t.Fatalf("JSON = %s", payload)
+	}
+}
+
+func TestRegistryUsesSHA256AndNeverGitIndexLock(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t)); err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(repo.GitDir, "outgit", "hooks.json")
+	data, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry Registry
+	if err := json.Unmarshal(data, &registry); err != nil {
+		t.Fatal(err)
+	}
+	wrapper, err := os.ReadFile(filepath.Join(repo.GitDir, "hooks", "pre-commit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(wrapper)
+	if registry.Hooks["pre-commit"].SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatal("registry checksum does not match wrapper")
+	}
+	if _, err := os.Stat(repo.IndexPath + ".lock"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("index lock = %v", err)
+	}
+}
+
+func TestRegistryLockSerializesInstall(t *testing.T) {
+	repo, _ := testRepository(t)
+	lockDir := filepath.Join(repo.GitDir, "outgit")
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held, err := lockx.Acquire(filepath.Join(lockDir, "hooks.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+	_, err = (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	if !errors.Is(err, lockx.ErrHeld) {
+		t.Fatalf("Install error = %v, want lockx.ErrHeld", err)
+	}
+	store := Store{Repo: &repo}
+	if _, err := store.Uninstall(t.Context(), []string{"pre-commit"}); !errors.Is(err, lockx.ErrHeld) {
+		t.Fatalf("Uninstall error = %v, want lockx.ErrHeld", err)
+	}
+	if _, err := store.CompanionStatus(t.Context(), CompanionPostCommit); !errors.Is(err, lockx.ErrHeld) {
+		t.Fatalf("CompanionStatus error = %v, want lockx.ErrHeld", err)
+	}
+}
+
+func TestInstallUnchangedLeavesRegistryBytesUntouched(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	binary := testBinary(t)
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(repo.GitDir, "outgit", "hooks.json")
+	before, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatalf("unchanged install rewrote registry: before %q after %q", before, after)
+	}
+}
+
+func TestStageFileWritesCompleteDurableTempWithMode(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("complete\n")
+	staged, err := stageFile(dir, data, 0o751)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(staged.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o751 {
+		t.Fatalf("mode = %o", info.Mode().Perm())
+	}
+	got, err := os.ReadFile(staged.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Fatalf("temp bytes = %q", got)
+	}
+}
+
+func TestInstallPreflightsAllNamesBeforeWriting(t *testing.T) {
+	repo, _ := testRepository(t)
+	hooksPath := filepath.Join(repo.GitDir, "hooks")
+	foreign := []byte("#!/bin/sh\nforeign\n")
+	foreignPath := filepath.Join(hooksPath, "pre-push")
+	if err := os.WriteFile(foreignPath, foreign, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(repo.GitDir, "outgit", "hooks.json")
+
+	_, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit", "pre-push"}, testBinary(t))
+	if err == nil || !strings.Contains(err.Error(), `hook "pre-push" is foreign`) {
+		t.Fatalf("Install error = %v, want second-name foreign refusal", err)
+	}
+	if _, err := os.Stat(filepath.Join(hooksPath, "pre-commit")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("first hook stat = %v, want absent", err)
+	}
+	got, err := os.ReadFile(foreignPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, foreign) {
+		t.Fatalf("foreign hook changed: %q", got)
+	}
+	if _, err := os.Stat(registryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("registry stat = %v, want absent", err)
+	}
+}
+
+func TestInstallPreservesIndexLockWhileRegistryLeaseIsHeld(t *testing.T) {
+	repo, _ := testRepository(t)
+	indexLock := repo.IndexPath + ".lock"
+	before := []byte("caller-owned index lock\n")
+	if err := os.WriteFile(indexLock, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeState, err := snapshot(filepath.Dir(indexLock), filepath.Base(indexLock), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockDir := filepath.Join(repo.GitDir, "outgit")
+	if err := os.MkdirAll(lockDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held, err := lockx.Acquire(filepath.Join(lockDir, "hooks.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Close() }()
+
+	_, err = (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	if !errors.Is(err, lockx.ErrHeld) {
+		t.Fatalf("Install error = %v, want held registry lease", err)
+	}
+	afterState, err := snapshot(filepath.Dir(indexLock), filepath.Base(indexLock), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(indexLock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(beforeState.info, afterState.info) || !bytes.Equal(before, after) {
+		t.Fatal("index lock identity or bytes changed")
+	}
+}
+
+func TestInstallIdempotentPreservesWrapperAndRegistryIdentity(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	binary := testBinary(t)
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	hookPath := filepath.Join(repo.GitDir, "hooks", "pre-commit")
+	registryPath := filepath.Join(repo.GitDir, "outgit", "hooks.json")
+	wrapperInfo, err := os.Lstat(hookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper, err := os.ReadFile(hookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registryInfo, err := os.Lstat(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	wrapperInfoAfter, _ := os.Lstat(hookPath)
+	registryInfoAfter, _ := os.Lstat(registryPath)
+	wrapperAfter, _ := os.ReadFile(hookPath)
+	registryAfter, _ := os.ReadFile(registryPath)
+	if !os.SameFile(wrapperInfo, wrapperInfoAfter) || !bytes.Equal(wrapper, wrapperAfter) {
+		t.Fatal("idempotent install changed wrapper identity or bytes")
+	}
+	if !os.SameFile(registryInfo, registryInfoAfter) || !bytes.Equal(registry, registryAfter) {
+		t.Fatal("idempotent install changed registry identity or bytes")
+	}
+	if _, err := store.Install(context.Background(), []string{"pre-push"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	wrapperInfoAfterSecond, _ := os.Lstat(hookPath)
+	wrapperAfterSecond, _ := os.ReadFile(hookPath)
+	if !os.SameFile(wrapperInfo, wrapperInfoAfterSecond) || !bytes.Equal(wrapper, wrapperAfterSecond) {
+		t.Fatal("adding second hook rewrote first wrapper")
+	}
+	var final Registry
+	finalBytes, _ := os.ReadFile(registryPath)
+	if err := json.Unmarshal(finalBytes, &final); err != nil {
+		t.Fatal(err)
+	}
+	var original Registry
+	if err := json.Unmarshal(registry, &original); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(original.Hooks["pre-commit"], final.Hooks["pre-commit"]) {
+		t.Fatal("adding second hook changed first registry record")
+	}
+}
+
+func TestStateInstallRollsBackAfterLateForeignHook(t *testing.T) {
+	dir := t.TempDir()
+	foreign := []byte("foreign\n")
+	foreignPath := filepath.Join(dir, "pre-push")
+	if err := os.WriteFile(foreignPath, foreign, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state := &storeState{hooks: dir, registryPath: filepath.Join(t.TempDir(), "hooks.json"), registry: Registry{SchemaVersion: 1, Hooks: map[string]Record{}}}
+	pending := []hookChange{
+		{name: "pre-commit", file: fileSnapshot{data: []byte("new\n")}},
+		{name: "pre-push", file: fileSnapshot{data: []byte("other\n")}},
+	}
+	if err := state.install(pending, false); err == nil {
+		t.Fatal("state.install unexpectedly succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pre-commit")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rolled-back hook stat = %v", err)
+	}
+	got, err := os.ReadFile(foreignPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, foreign) {
+		t.Fatal("late foreign hook changed")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "pre-push" {
+		t.Fatalf("directory entries after rollback = %#v", entries)
+	}
+}
+
+func TestStateInstallRegistryRenameFailureCleansWrapperAndTemp(t *testing.T) {
+	dir := t.TempDir()
+	foreign := []byte("foreign\n")
+	foreignPath := filepath.Join(dir, "foreign-hook")
+	if err := os.WriteFile(foreignPath, foreign, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(t.TempDir(), "hooks.json")
+	if err := os.Mkdir(registryPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	foreignInfo, err := os.Lstat(foreignPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := &storeState{hooks: dir, registryPath: registryPath, registry: Registry{SchemaVersion: 1, Hooks: map[string]Record{}}}
+	err = state.install([]hookChange{{name: "pre-commit", file: fileSnapshot{data: []byte("new\n")}}}, false)
+	if err == nil || !strings.Contains(err.Error(), "replace hook registry") {
+		t.Fatalf("state.install error = %v, want registry replacement failure", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pre-commit")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("wrapper stat = %v, want absent", err)
+	}
+	got, err := os.ReadFile(foreignPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotInfo, _ := os.Lstat(foreignPath)
+	if !bytes.Equal(got, foreign) || !os.SameFile(foreignInfo, gotInfo) {
+		t.Fatal("foreign file changed")
+	}
+	entries, err := os.ReadDir(filepath.Dir(registryPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".outgit-hook-") {
+			t.Fatalf("temporary registry file remains: %s", entry.Name())
+		}
+	}
+}
+
+func TestUninstallRejectsStaleSnapshotsByIdentityAndBytes(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("owned\n")
+	path := filepath.Join(dir, "pre-commit")
+	if err := os.WriteFile(path, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := snapshot(dir, "pre-commit", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(dir, "replacement")
+	if err := os.WriteFile(replacement, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, path); err != nil {
+		t.Fatal(err)
+	}
+	replacementInfo, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(stale.info, replacementInfo) {
+		t.Fatal("replacement unexpectedly reused stale identity")
+	}
+	state := &storeState{hooks: dir, registryPath: filepath.Join(t.TempDir(), "hooks.json")}
+	if err := state.uninstall([]hookChange{{name: "pre-commit", file: stale}}); err == nil {
+		t.Fatal("uninstall removed same-byte replacement")
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) {
+		t.Fatal("replacement bytes changed")
+	}
+
+	current, err := snapshot(dir, "pre-commit", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("modified\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.uninstall([]hookChange{{name: "pre-commit", file: current}}); err == nil {
+		t.Fatal("uninstall removed hash-only modification")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUninstallRestoresRemovedEntriesAfterSecondFailure(t *testing.T) {
+	dir := t.TempDir()
+	first := []byte("first\n")
+	second := []byte("second\n")
+	if err := os.WriteFile(filepath.Join(dir, "pre-commit"), first, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pre-push"), []byte("foreign\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	firstSnapshot, _ := snapshot(dir, "pre-commit", true)
+	secondSnapshot, _ := snapshot(dir, "pre-push", true)
+	state := &storeState{hooks: dir, registryPath: filepath.Join(t.TempDir(), "hooks.json")}
+	err := state.uninstall([]hookChange{{name: "pre-commit", file: firstSnapshot}, {name: "pre-push", file: fileSnapshot{info: secondSnapshot.info, data: second}}})
+	if err == nil {
+		t.Fatal("uninstall unexpectedly succeeded")
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "pre-commit")); !bytes.Equal(got, first) {
+		t.Fatal("removed first entry was not restored")
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "pre-push")); !bytes.Equal(got, []byte("foreign\n")) {
+		t.Fatal("second entry was clobbered")
+	}
+}
+
+func TestUninstallRestoresAllEntriesAfterRegistryCommitFailure(t *testing.T) {
+	dir := t.TempDir()
+	pending := make([]hookChange, 2)
+	for i, name := range []string{"pre-commit", "pre-push"} {
+		data := []byte(name + "\n")
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, data, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pending[i].name = name
+		pending[i].file, _ = snapshot(dir, name, true)
+	}
+	registryPath := filepath.Join(t.TempDir(), "hooks.json")
+	if err := os.Mkdir(registryPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	state := &storeState{hooks: dir, registryPath: registryPath}
+	if err := state.uninstall(pending); err == nil {
+		t.Fatal("uninstall unexpectedly succeeded")
+	}
+	for _, change := range pending {
+		got, err := os.ReadFile(filepath.Join(dir, change.name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, change.file.data) {
+			t.Fatalf("%s was not restored", change.name)
+		}
+	}
+}
+
+func TestRollbackReportsConcurrentReplacementWithoutClobber(t *testing.T) {
+	for _, action := range []string{"install", "uninstall"} {
+		t.Run(action, func(t *testing.T) {
+			repo, _ := testRepository(t)
+			store := Store{Repo: &repo}
+			binary := testBinary(t)
+			const name = "pre-commit"
+			data := wrapperScript(binary, name, false)
+			if action == "uninstall" {
+				if _, err := store.Install(t.Context(), []string{name}, binary); err != nil {
+					t.Fatal(err)
+				}
+			}
+			state, err := store.open(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer state.close()
+			path := filepath.Join(state.hooks, name)
+			replacement := filepath.Join(state.hooks, "replacement")
+			// Create the different file before removing the original so that even
+			// a filesystem that recycles IDs sees a distinct replacement.
+			if err := os.WriteFile(replacement, data, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			commitFailure := errors.New("registry replacement failed")
+			commit := func() error {
+				if action == "install" {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Rename(replacement, path); err != nil {
+					t.Fatal(err)
+				}
+				return commitFailure
+			}
+			if action == "install" {
+				err = state.publishHooks([]hookChange{{name: name, file: fileSnapshot{data: data}}}, false, commit)
+			} else {
+				file, snapshotErr := snapshot(state.hooks, name, true)
+				if snapshotErr != nil {
+					t.Fatal(snapshotErr)
+				}
+				err = state.removeHooks([]hookChange{{name: name, file: file}}, commit)
+			}
+			if !errors.Is(err, commitFailure) || !strings.Contains(err.Error(), map[string]string{"install": "replaced hook", "uninstall": "restore hook"}[action]) {
+				t.Fatalf("got %v, want commit and rollback failures", err)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(data, got) {
+				t.Fatalf("replacement changed: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestInstallRefusesDifferentExecutableWithoutChangingExistingWrapper(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err == nil || !strings.Contains(err.Error(), "different executable") {
+		t.Fatalf("Install error = %v, want executable mismatch", err)
+	}
+	status, err := store.Status(t.Context())
+	if err != nil || len(status) != 1 || !status[0].Owned {
+		t.Fatalf("existing wrapper no longer owned: %v, %v", status, err)
+	}
+}
+
+func TestPublishDoesNotClobberExistingEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pre-commit")
+	before := []byte("existing\n")
+	if err := os.WriteFile(path, before, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publish(dir, "pre-commit", []byte("new\n"), 0o755); err == nil {
+		t.Fatal("publish unexpectedly replaced existing entry")
+	}
+	afterInfo, _ := os.Lstat(path)
+	after, _ := os.ReadFile(path)
+	if !os.SameFile(info, afterInfo) || !bytes.Equal(before, after) {
+		t.Fatal("existing entry was clobbered")
+	}
+}
+
+func TestStageAndFillFileReportRealFilesystemErrors(t *testing.T) {
+	if _, err := stageFile(filepath.Join(t.TempDir(), "missing"), []byte("data"), 0o600); err == nil {
+		t.Fatal("stageFile unexpectedly succeeded in missing directory")
+	}
+	file, err := os.CreateTemp(t.TempDir(), "closed-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := fillFile(file, []byte("data"), 0o600); err == nil {
+		t.Fatal("fillFile unexpectedly succeeded on closed file")
+	}
+}
+
+func TestHookStagingAndRemovalFailuresLeaveExistingFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	blocked := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(blocked, []byte("leave intact"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	change := hookChange{name: "pre-push", file: fileSnapshot{data: []byte("new\n")}}
+	state := &storeState{hooks: blocked}
+	if err := state.install([]hookChange{change}, false); err == nil {
+		t.Fatal("install accepted a file as its hooks directory")
+	}
+	if _, err := publish(blocked, change.name, change.file.data, 0o755); err == nil {
+		t.Fatal("publish accepted a file as its hooks directory")
+	}
+	if err := removeMatching(blocked, change); err == nil {
+		t.Fatal("removal accepted a file as its hooks directory")
+	}
+	if err := removeMatching(dir, hookChange{name: "invalid\x00name"}); err == nil {
+		t.Fatal("removal accepted an invalid hook pathname")
+	}
+	if got, err := os.ReadFile(blocked); err != nil || string(got) != "leave intact" {
+		t.Fatalf("pre-existing file changed: %q, %v", got, err)
+	}
+	file, err := os.CreateTemp(dir, "closed-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := finishStaging(file, change.file.data, 0o755); err == nil {
+		t.Fatal("staging accepted a closed file descriptor")
+	}
+	if _, err := os.Stat(file.Name()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed staging left a temporary file: %v", err)
+	}
+}
+
+func TestInvalidOrUnavailableRegistryCannotBeCommitted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hooks.json")
+	state := &storeState{
+		registryPath: path,
+		registry: Registry{SchemaVersion: 1, Hooks: map[string]Record{
+			"pre-commit": {InstalledAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)},
+		}},
+	}
+	if err := state.writeRegistry(); err == nil {
+		t.Fatal("committed a registry with an unencodable timestamp")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed marshal created a registry: %v", err)
+	}
+	state.registry.Hooks = map[string]Record{}
+	state.registryPath = filepath.Join(dir, "missing", "hooks.json")
+	if err := state.writeRegistry(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("write registry into missing directory: %v", err)
+	}
+}
+
+func TestUninstallRefusesSymlinkedOwnedHook(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	binary := testBinary(t)
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+		t.Fatal(err)
+	}
+	hookPath := filepath.Join(repo.GitDir, "hooks", "pre-commit")
+	original, err := os.ReadFile(hookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, original, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(hookPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, hookPath); err != nil {
+		t.Skipf("file symlinks unavailable: %v", err)
+	}
+	if _, err := store.Uninstall(context.Background(), []string{"pre-commit"}); err == nil || !strings.Contains(err.Error(), "drifted") {
+		t.Fatalf("Uninstall error = %v, want symlink refusal", err)
+	}
+	if _, err := os.Lstat(hookPath); err != nil {
+		t.Fatalf("hook symlink lost: %v", err)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatal("symlink target changed")
+	}
+}

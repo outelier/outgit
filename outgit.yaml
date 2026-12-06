@@ -1,0 +1,17 @@
+version: 1
+
+run-on-staged:
+  tasks:
+    - name: format-go
+      include: ["**/*.go"]
+      exclude: ["**/*.generated.go"]
+      commands:
+        - [gofmt, -w, "{files}"]
+    - name: test-go
+      include: ["**/*.go"]
+      commands:
+        - [go, test, ./...]
+
+hooks:
+  pre-commit:
+    - [outgit, run-on-staged]

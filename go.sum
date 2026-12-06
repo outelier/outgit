@@ -1,0 +1,6 @@
+github.com/outelier/core v0.1.0 h1:9mk7fEF1+PtG3ogudMZ7lxVZi98HOWUAeIe5PkB0u/4=
+github.com/outelier/core v0.1.0/go.mod h1:q2OKxPfCndphCxSDw/4Zdh8l/mJWdRv9UIRF5tgs9hA=
+go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
+go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=

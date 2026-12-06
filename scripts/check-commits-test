@@ -1,0 +1,431 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use utf8;
+
+use Test::More;
+use Encode qw(encode);
+use File::Spec;
+use File::Temp qw(tempdir);
+use FindBin qw($Bin);
+use Cwd qw(abs_path);
+use IPC::Open3;
+use Symbol qw(gensym);
+
+my $scripts_dir = abs_path($Bin);
+my $check       = File::Spec->catfile($scripts_dir, 'check-commits');
+my $hooks_dir   = abs_path(
+    File::Spec->catdir($scripts_dir, File::Spec->updir, '.githooks')
+);
+my $shim      = File::Spec->catfile($hooks_dir, 'commit-msg');
+my $test_home = tempdir(CLEANUP => 1);
+
+$ENV{HOME}                = $test_home;
+$ENV{XDG_CONFIG_HOME}     = File::Spec->catdir($test_home, '.config');
+$ENV{GIT_CONFIG_GLOBAL}   = File::Spec->catfile($test_home, '.gitconfig');
+$ENV{GIT_CONFIG_NOSYSTEM} = 1;
+$ENV{GIT_TERMINAL_PROMPT} = 0;
+
+sub read_bytes {
+    my ($path) = @_;
+    open my $fh, '<:raw', $path or die "read $path: $!";
+    local $/;
+    my $bytes = <$fh>;
+    close $fh or die "close $path: $!";
+    return defined $bytes ? $bytes : '';
+}
+
+sub write_bytes {
+    my ($path, $bytes) = @_;
+    open my $fh, '>:raw', $path or die "write $path: $!";
+    print {$fh} $bytes;
+    close $fh or die "close $path: $!";
+}
+
+sub run_cmd {
+    my ($stdin, @cmd) = @_;
+    my ($in, $out, $err);
+    $err = gensym;
+    my $pid = open3($in, $out, $err, @cmd);
+    print {$in} $stdin if defined $stdin;
+    close $in;
+
+    local $/;
+    my $stdout = <$out>;
+    my $stderr = <$err>;
+    $stdout = '' unless defined $stdout;
+    $stderr = '' unless defined $stderr;
+    waitpid $pid, 0;
+
+    return ($?, $stdout, $stderr);
+}
+
+# Direct invocations are non-editor unless a test says otherwise.
+sub run_check {
+    my ($stdin, @args) = @_;
+    local $ENV{GIT_EDITOR} = ':';
+    return run_cmd($stdin, $check, @args);
+}
+
+sub run_shim {
+    my ($stdin, @args) = @_;
+    local $ENV{GIT_EDITOR} = ':';
+    return run_cmd($stdin, $shim, @args);
+}
+
+sub git {
+    my ($repo, @args) = @_;
+    return run_cmd('', 'git', '-C', $repo, @args);
+}
+
+sub must_git {
+    my ($repo, @args) = @_;
+    my ($status, $stdout, $stderr) = git($repo, @args);
+    die "git @args failed: $stderr" if $status != 0;
+    return $stdout;
+}
+
+sub init_repo {
+    my $repo = tempdir(CLEANUP => 1);
+    must_git($repo, 'init', '-q', '-b', 'main');
+    must_git($repo, 'config', 'user.name', 'Hook Test');
+    must_git($repo, 'config', 'user.email', 'hook-test@example.invalid');
+    must_git($repo, 'config', 'commit.gpgsign', 'false');
+    must_git($repo, 'config', 'tag.gpgsign', 'false');
+    must_git($repo, 'config', 'core.hooksPath', $hooks_dir);
+    return $repo;
+}
+
+sub write_editor {
+    my ($repo, $name, $lines) = @_;
+    my $path = File::Spec->catfile($repo, $name);
+    my $body = "#!/usr/bin/env perl\nuse strict;\nuse warnings;\n"
+        . "my \$file = shift;\n"
+        . "open my \$fh, '>:raw', \$file or die \"open \$file: \$!\";\n"
+        . $lines
+        . "close \$fh or die \"close \$file: \$!\";\n";
+    write_bytes($path, $body);
+    chmod 0755, $path or die "chmod $path: $!";
+    return $path;
+}
+
+sub perl_line {
+    my ($text) = @_;
+    return "print {\$fh} q{$text};\n";
+}
+
+ok(-f $check, 'check-commits exists');
+ok(-x $check, 'check-commits is executable');
+ok(-f $shim, 'commit-msg shim exists');
+ok(-x $shim, 'commit-msg shim is executable');
+
+if (!-x $check || !-x $shim) {
+    diag('Create the executable check-commits and commit-msg shim before running this test.');
+    done_testing();
+    exit 1;
+}
+
+{
+    open my $fh, '<', $shim or die "open $shim: $!";
+    my $shebang = <$fh>;
+    close $fh or die "close $shim: $!";
+    like($shebang, qr{\A\#!\s*/bin/sh\b}, 'commit-msg is a POSIX sh shim');
+}
+
+# --- Regression: '#'-prefixed titles are content, not comments -------------
+
+my $hash_upper = encode('UTF-8', "# Uppercase title\n\nbody\n");
+my ($status, $stdout, $stderr) = run_check($hash_upper, '-');
+ok($status != 0, 'stdin rejects a hash-prefixed uppercase title');
+like($stderr, qr/lowercase/i, 'hash-prefixed uppercase title error is actionable');
+like($stderr, qr/check-commits/, 'diagnostics name check-commits');
+is($stdout, '', 'rejection writes nothing to stdout');
+
+my $hash_lower = encode('UTF-8', "# lowercase title\n\nUPPERCASE BODY\n");
+($status, $stdout, $stderr) = run_check($hash_lower, '-');
+is($status, 0, 'stdin accepts a hash-prefixed lowercase title');
+is($stdout, '', 'acceptance writes nothing to stdout');
+
+my $tmp = tempdir(CLEANUP => 1);
+my $msg_file = File::Spec->catfile($tmp, 'message');
+
+write_bytes($msg_file, $hash_upper);
+($status, $stdout, $stderr) = run_check('', $msg_file);
+ok($status != 0, 'non-editor message file rejects a hash-prefixed uppercase title');
+like($stderr, qr/lowercase/i, 'file rejection is actionable');
+is(read_bytes($msg_file), $hash_upper, 'rejection leaves the message unchanged');
+
+write_bytes($msg_file, $hash_lower);
+($status, $stdout, $stderr) = run_check('', $msg_file);
+is($status, 0, 'non-editor message file accepts a hash-prefixed lowercase title');
+is(read_bytes($msg_file), $hash_lower, 'acceptance leaves the message unchanged');
+
+# The shim must delegate both outcomes.
+($status, $stdout, $stderr) = run_shim($hash_upper, '-');
+ok($status != 0, 'commit-msg shim rejects a hash-prefixed uppercase title');
+($status, $stdout, $stderr) = run_shim($hash_lower, '-');
+is($status, 0, 'commit-msg shim accepts a hash-prefixed lowercase title');
+
+# --- General validation ----------------------------------------------------
+
+my $accepted = encode('UTF-8', <<'MESSAGE');
+feat(core): add coverage checks
+
+UPPERCASE BODY IS ALLOWED
+
+BREAKING CHANGE: uppercase trailers are allowed
+MESSAGE
+write_bytes($msg_file, $accepted);
+($status, $stdout, $stderr) = run_check('', $msg_file);
+is($status, 0, 'accepts a lowercase title');
+is(read_bytes($msg_file), $accepted, 'does not modify the message file');
+is($stdout, '', 'writes nothing to stdout');
+
+($status, $stdout, $stderr) = run_check($accepted, '-');
+is($status, 0, 'accepts the same message through stdin');
+
+sub assert_rejected {
+    my ($label, $message) = @_;
+    my $dir  = tempdir(CLEANUP => 1);
+    my $file = File::Spec->catfile($dir, 'message');
+    my $bytes = encode('UTF-8', $message);
+    write_bytes($file, $bytes);
+
+    my ($code, $out, $err) = run_check('', $file);
+    ok($code != 0, "$label is rejected");
+    like($err, qr/lowercase/i, "$label has an actionable lowercase error");
+    is(read_bytes($file), $bytes, "$label leaves the message unchanged");
+}
+
+assert_rejected('uppercase acronym', "feat(core): add HTTP checks\n");
+assert_rejected('uppercase scope', "feat(Core): add coverage checks\n");
+assert_rejected('uppercase description', "feat: Add Core coverage and CI gates\n");
+assert_rejected('non-ASCII uppercase', "feat(core): add \x{00C4} checks\n");
+
+my $lower_non_ascii = encode('UTF-8', "feat(core): add \x{00E4} checks\n");
+write_bytes($msg_file, $lower_non_ascii);
+($status, $stdout, $stderr) = run_check('', $msg_file);
+is($status, 0, 'accepts lowercase non-ASCII');
+
+my $invalid_utf8 = "feat(core): add \xC3\x28 checks\n";
+write_bytes($msg_file, $invalid_utf8);
+($status, $stdout, $stderr) = run_check('', $msg_file);
+ok($status != 0, 'rejects an invalid UTF-8 title');
+like($stderr, qr/UTF-8/i, 'invalid UTF-8 error names the encoding');
+
+($status, $stdout, $stderr) = run_check('', );
+ok($status != 0, 'rejects a missing message argument');
+like($stderr, qr/usage/, 'missing argument error is actionable');
+like($stderr, qr/check-commits/, 'usage error names check-commits');
+
+($status, $stdout, $stderr) = run_check('', $msg_file, $msg_file);
+ok($status != 0, 'rejects more than one message argument');
+
+# --- Editor-mode comment handling -----------------------------------------
+
+my $repo = init_repo();
+
+my $template_editor = write_editor($repo, 'editor-template.pl', join('',
+    perl_line("# Please enter the commit message for your changes. Lines starting\n"),
+    perl_line("# with '#' will be ignored, and an empty message aborts the commit.\n"),
+    perl_line("#\n"),
+    perl_line("# On branch main\n"),
+    perl_line("\n"),
+    perl_line("feat(core): add editor coverage\n"),
+    perl_line("\n"),
+    perl_line("UPPERCASE BODY FROM EDITOR\n"),
+    perl_line("\n"),
+    perl_line("BREAKING CHANGE: still uppercase in editor\n"),
+));
+
+{
+    local $ENV{GIT_EDITOR} = $template_editor;
+    ($status, $stdout, $stderr) = git($repo, 'commit', '--allow-empty');
+}
+is($status, 0, 'editor mode skips template comments') or diag($stderr);
+
+my $editor_shown = must_git($repo, 'show', '-s', '--format=%B', 'HEAD');
+like($editor_shown, qr/^feat\(core\): add editor coverage$/m,
+    'editor title is stored');
+like($editor_shown, qr/^UPPERCASE BODY FROM EDITOR$/m,
+    'editor body is preserved');
+like($editor_shown, qr/^BREAKING CHANGE: still uppercase in editor$/m,
+    'editor trailer is preserved');
+unlike($editor_shown, qr/Please enter the commit message/,
+    'template comments are not stored in history');
+
+my $semicolon_editor = write_editor($repo, 'editor-semicolon.pl', join('',
+    perl_line("; Please enter the commit message for your changes. Lines starting\n"),
+    perl_line("; with ';' will be ignored, and an empty message aborts the commit.\n"),
+    perl_line(";\n"),
+    perl_line("; On branch main\n"),
+    perl_line("\n"),
+    perl_line("feat(core): add semicolon coverage\n"),
+    perl_line("\n"),
+    perl_line("UPPERCASE SEMICOLON BODY\n"),
+));
+
+must_git($repo, 'config', 'core.commentChar', ';');
+{
+    local $ENV{GIT_EDITOR} = $semicolon_editor;
+    ($status, $stdout, $stderr) = git($repo, 'commit', '--allow-empty');
+}
+must_git($repo, 'config', '--unset', 'core.commentChar');
+is($status, 0, 'editor mode honors core.commentChar') or diag($stderr);
+unlike(must_git($repo, 'show', '-s', '--format=%B', 'HEAD'),
+    qr/Please enter the commit message/, 'custom comment char is not stored');
+
+my $string_editor = write_editor($repo, 'editor-string.pl', join('',
+    perl_line("// Please enter the commit message for your changes. Lines starting\n"),
+    perl_line("// with '//' will be ignored, and an empty message aborts the commit.\n"),
+    perl_line("//\n"),
+    perl_line("// On branch main\n"),
+    perl_line("\n"),
+    perl_line("feat(core): add comment string coverage\n"),
+    perl_line("\n"),
+    perl_line("UPPERCASE COMMENT STRING BODY\n"),
+));
+
+must_git($repo, 'config', 'core.commentString', '//');
+{
+    local $ENV{GIT_EDITOR} = $string_editor;
+    ($status, $stdout, $stderr) = git($repo, 'commit', '--allow-empty');
+}
+must_git($repo, 'config', '--unset', 'core.commentString');
+is($status, 0, 'editor mode honors core.commentString') or diag($stderr);
+unlike(must_git($repo, 'show', '-s', '--format=%B', 'HEAD'),
+    qr/Please enter the commit message/, 'custom comment string is not stored');
+
+my $bad_editor = write_editor($repo, 'editor-bad.pl', join('',
+    perl_line("# template header\n"),
+    perl_line("\n"),
+    perl_line("Feat(core): Add Editor Coverage\n"),
+));
+my $head_before_bad_editor = must_git($repo, 'rev-parse', 'HEAD');
+{
+    local $ENV{GIT_EDITOR} = $bad_editor;
+    ($status, $stdout, $stderr) = git($repo, 'commit', '--allow-empty');
+}
+ok($status != 0, 'editor mode rejects an uppercase title');
+like($stderr, qr/lowercase/i, 'editor rejection is actionable');
+is(must_git($repo, 'rev-parse', 'HEAD'), $head_before_bad_editor,
+    'editor rejection does not create history');
+
+# --- Real non-editor git commit -m ----------------------------------------
+
+my $head_before = must_git($repo, 'rev-parse', 'HEAD');
+
+($status, $stdout, $stderr) = git(
+    $repo, 'commit', '--allow-empty',
+    '-m', encode('UTF-8', '# Uppercase title'),
+    '-m', 'body',
+);
+ok($status != 0, 'real git commit -m rejects a hash-prefixed uppercase title');
+like($stderr, qr/lowercase/i, 'git -m rejection is actionable');
+is(must_git($repo, 'rev-parse', 'HEAD'), $head_before,
+    'git -m rejection does not create history');
+
+($status, $stdout, $stderr) = git(
+    $repo, 'commit', '--allow-empty',
+    '-m', encode('UTF-8', '# lowercase title'),
+    '-m', 'UPPERCASE BODY',
+);
+is($status, 0, 'real git commit -m accepts a hash-prefixed lowercase title')
+    or diag($stderr);
+my $hash_shown = must_git($repo, 'show', '-s', '--format=%B', 'HEAD');
+like($hash_shown, qr/^# lowercase title$/m, 'hash-prefixed title is stored');
+like($hash_shown, qr/^UPPERCASE BODY$/m, 'uppercase body is stored');
+
+# A stored (hosted) message goes through stdin.
+($status, $stdout, $stderr) = run_check($hash_shown, '-');
+is($status, 0, 'hosted-style stdin check accepts the stored commit message');
+
+# --- commit.cleanup --------------------------------------------------------
+
+my $head_before_cleanup = must_git($repo, 'rev-parse', 'HEAD');
+must_git($repo, 'config', 'commit.cleanup', 'strip');
+($status, $stdout, $stderr) = git(
+    $repo, 'commit', '--allow-empty',
+    '-m', encode('UTF-8', '# lowercase title'),
+    '-m', 'UPPERCASE BODY',
+);
+ok($status != 0, 'commit.cleanup=strip rejects a title Git would strip');
+is(must_git($repo, 'rev-parse', 'HEAD'), $head_before_cleanup,
+    'commit.cleanup=strip rejection does not create history');
+must_git($repo, 'config', '--unset', 'commit.cleanup');
+
+must_git($repo, 'config', 'commit.cleanup', 'verbatim');
+my $head_before_verbatim = must_git($repo, 'rev-parse', 'HEAD');
+{
+    local $ENV{GIT_EDITOR} = $template_editor;
+    ($status, $stdout, $stderr) = git($repo, 'commit', '--allow-empty');
+}
+ok($status != 0, 'commit.cleanup=verbatim treats template comments as content');
+is(must_git($repo, 'rev-parse', 'HEAD'), $head_before_verbatim,
+    'commit.cleanup=verbatim rejection does not create history');
+must_git($repo, 'config', '--unset', 'commit.cleanup');
+
+must_git($repo, 'config', 'commit.cleanup', 'scissors');
+my $scissors_editor = write_editor($repo, 'editor-scissors.pl', join('',
+    perl_line("feat(core): add scissors coverage\n"),
+    perl_line("\n"),
+    perl_line("UPPERCASE SCISSORS BODY\n"),
+    perl_line("\n"),
+    perl_line("# ------------------------ >8 ------------------------\n"),
+    perl_line("UPPERCASE JUNK AFTER SCISSORS\n"),
+));
+{
+    local $ENV{GIT_EDITOR} = $scissors_editor;
+    ($status, $stdout, $stderr) = git($repo, 'commit', '--allow-empty');
+}
+is($status, 0, 'commit.cleanup=scissors truncates after the scissors line')
+    or diag($stderr);
+my $scissors_shown = must_git($repo, 'show', '-s', '--format=%B', 'HEAD');
+like($scissors_shown, qr/^feat\(core\): add scissors coverage$/m,
+    'scissors title is stored');
+like($scissors_shown, qr/^UPPERCASE SCISSORS BODY$/m,
+    'scissors body is preserved');
+unlike($scissors_shown, qr/JUNK AFTER SCISSORS/,
+    'content after the scissors line is not stored');
+
+my $head_before_scissors = must_git($repo, 'rev-parse', 'HEAD');
+{
+    local $ENV{GIT_EDITOR} = $template_editor;
+    ($status, $stdout, $stderr) = git($repo, 'commit', '--allow-empty');
+}
+ok($status != 0, 'commit.cleanup=scissors keeps template comments as content');
+is(must_git($repo, 'rev-parse', 'HEAD'), $head_before_scissors,
+    'commit.cleanup=scissors rejection does not create history');
+must_git($repo, 'config', '--unset', 'commit.cleanup');
+
+# --- Real non-editor git commit -m validation -----------------------------
+
+my $head_before_bad = must_git($repo, 'rev-parse', 'HEAD');
+my @bad_commits = (
+    ['uppercase acronym', 'feat(core): add HTTP checks'],
+    ['uppercase scope', 'feat(Core): add coverage checks'],
+    ['uppercase description', 'feat: Add Core coverage and CI gates'],
+    ['non-ASCII uppercase', "feat(core): add \x{00C4} checks"],
+);
+
+for my $case (@bad_commits) {
+    my ($label, $title) = @{$case};
+    my ($code, $out, $err) = git(
+        $repo, 'commit', '--allow-empty', '-m', encode('UTF-8', $title),
+    );
+    ok($code != 0, "real Git commit rejects $label");
+    like($err, qr/lowercase/i, "$label rejection is actionable");
+    is(must_git($repo, 'rev-parse', 'HEAD'), $head_before_bad,
+        "$label rejection does not create history");
+}
+
+($status, $stdout, $stderr) = git(
+    $repo, 'commit', '--allow-empty', '-m',
+    encode('UTF-8', "feat(core): add \x{00E4} checks"),
+);
+is($status, 0, 'real Git commit accepts lowercase non-ASCII');
+is(must_git($repo, 'show', '-s', '--format=%s', 'HEAD'),
+    encode('UTF-8', "feat(core): add \x{00E4} checks\n"),
+    'lowercase non-ASCII subject is stored unchanged');
+
+done_testing();

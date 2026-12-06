@@ -1,0 +1,16 @@
+name: Consumer CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    uses: outelier/core/.github/workflows/reusable-go-ci.yml@v0
+    with:
+      go-version: "1.27.4"
+      core-ref: v0.1.0

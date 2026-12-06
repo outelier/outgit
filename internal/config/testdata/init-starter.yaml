@@ -1,0 +1,21 @@
+# Outgit configuration. Commands are argv arrays, not shell strings.
+version: 1
+
+run-on-staged:
+  # Omit concurrency to use the default of 4.
+  concurrency: 4
+  tasks: []
+  # tasks:
+  #   - name: format-go
+  #     include: ["**/*.go"]
+  #     exclude: ["**/*.generated.go"]
+  #     cwd: .
+  #     env:
+  #       FORMAT_MODE: check
+  #     commands:
+  #       - [gofmt, -w, "{files}"]
+
+hooks:
+  # Supported keys are pre-commit, commit-msg, and pre-push.
+  # pre-commit:
+  #   - [outgit, run-on-staged]

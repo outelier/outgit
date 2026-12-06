@@ -1,0 +1,228 @@
+#!/usr/bin/env perl
+use strict;
+use warnings;
+use feature 'unicode_strings';
+no locale;
+
+use Encode qw(decode encode FB_CROAK);
+use IO::Select;
+use IPC::Open3 ();
+use Symbol qw(gensym);
+
+my $PROGRAM = 'check-commits';
+
+sub fail {
+    my ($message) = @_;
+    print STDERR "$PROGRAM: $message\n";
+    exit 1;
+}
+
+sub read_source {
+    my ($source) = @_;
+
+    if ($source eq '-') {
+        binmode STDIN, ':raw' or fail("cannot read stdin as raw bytes: $!");
+        local $/;
+        my $bytes = <STDIN>;
+        return defined $bytes ? $bytes : '';
+    }
+
+    open my $fh, '<:raw', $source or fail("cannot open '$source': $!");
+    local $/;
+    my $bytes = <$fh>;
+    close $fh or fail("cannot close '$source': $!");
+    return defined $bytes ? $bytes : '';
+}
+
+# Run a command, feeding it $input on stdin and collecting stdout/stderr as
+# raw bytes. IO::Select keeps both pipes drained so large messages do not
+# deadlock the child on a full output pipe.
+sub run_filter {
+    my ($input, @command) = @_;
+
+    my ($in, $out, $err);
+    $err = gensym;
+    my $pid = eval { IPC::Open3::open3($in, $out, $err, @command) };
+    defined $pid or fail("cannot run '$command[0]': " . ($@ || 'unknown error'));
+
+    binmode $in,  ':raw';
+    binmode $out, ':raw';
+    binmode $err, ':raw';
+
+    $input = '' unless defined $input;
+    my $offset = 0;
+    my $writing = length($input) > 0;
+    close $in unless $writing;
+
+    my $out_fd = fileno $out;
+    my $readers = IO::Select->new($out, $err);
+    my $writers = IO::Select->new($in);
+    my ($stdout, $stderr) = ('', '');
+
+    while ($writing || $readers->count) {
+        my ($readable, $writable) = IO::Select->select(
+            $readers, $writing ? $writers : undef, undef,
+        );
+
+        if ($writable && @{$writable}) {
+            my $chunk   = substr($input, $offset, 8192);
+            my $written = syswrite($in, $chunk);
+            if (defined $written) {
+                $offset += $written;
+                if ($offset >= length $input) {
+                    close $in;
+                    $writing = 0;
+                }
+            }
+            elsif ($!{EPIPE}) {
+                close $in;
+                $writing = 0;
+            }
+            else {
+                fail("cannot write to '$command[0]': $!");
+            }
+        }
+
+        for my $fh (@{$readable || []}) {
+            my $buffer;
+            my $count = sysread($fh, $buffer, 8192);
+            next if !defined $count && $!{EINTR};
+            fail("cannot read from '$command[0]': $!") unless defined $count;
+
+            if ($count == 0) {
+                $readers->remove($fh);
+                next;
+            }
+
+            if (fileno($fh) == $out_fd) {
+                $stdout .= $buffer;
+            }
+            else {
+                $stderr .= $buffer;
+            }
+        }
+    }
+
+    waitpid $pid, 0;
+    return ($?, $stdout, $stderr);
+}
+
+sub git_config {
+    my ($key) = @_;
+    my ($status, $output) = run_filter('', 'git', 'config', '--get', $key);
+    return undef if $status != 0;
+    $output =~ s/\r?\n\z//;
+    return $output;
+}
+
+# Git sets GIT_EDITOR=: for hook runs that did not open an editor; an editor
+# run inherits the real editor command.
+sub editor_was_used {
+    my $editor = $ENV{GIT_EDITOR};
+    return defined $editor && length($editor) && $editor ne ':';
+}
+
+# Mirrors git-commit(1) cleanup modes: only 'strip' removes comments, and
+# 'scissors' truncates only when the message was edited. The '-' source is
+# already stored, so none of this applies.
+sub effective_cleanup {
+    my ($is_stdin) = @_;
+
+    return 'verbatim' if $is_stdin;
+
+    my $cleanup = git_config('commit.cleanup');
+    return $cleanup
+        if defined $cleanup && $cleanup ne '' && $cleanup ne 'default';
+
+    return editor_was_used() ? 'strip' : 'whitespace';
+}
+
+sub comment_prefix {
+    my $string = git_config('core.commentString');
+    return $string if defined $string && length($string) && $string ne 'auto';
+
+    my $char = git_config('core.commentChar');
+    return $char if defined $char && length($char) && $char ne 'auto';
+
+    return '#';
+}
+
+# Mirrors Git's scissors cleanup: drop the scissors line and everything
+# after it. Comment lines are content in this mode.
+sub truncate_at_scissors {
+    my ($bytes) = @_;
+    my $marker = comment_prefix() . ' ------------------------ >8 ------------------------';
+
+    my $position = index($bytes, "\n$marker");
+    if ($position >= 0) {
+        return substr($bytes, 0, $position + 1);
+    }
+    return '' if index($bytes, $marker) == 0;
+    return $bytes;
+}
+
+sub strip_comments {
+    my ($bytes) = @_;
+    my ($status, $output, $error) = run_filter(
+        $bytes, 'git', 'stripspace', '--strip-comments',
+    );
+    if ($status != 0) {
+        $error =~ s/\s+\z//;
+        $error = "exit " . ($status >> 8) if $error eq '';
+        fail("git stripspace --strip-comments failed: $error");
+    }
+    return $output;
+}
+
+sub find_title {
+    my ($bytes) = @_;
+
+    for my $line (split /\n/, $bytes, -1) {
+        $line =~ s/\r\z//;
+        next if $line =~ /\A[ \t\f\v]*\z/;
+        return $line;
+    }
+
+    return undef;
+}
+
+binmode STDERR, ':raw';
+
+@ARGV == 1
+    or fail("usage: $PROGRAM <commit-message-file|->");
+
+my $source = $ARGV[0];
+my $is_stdin = $source eq '-';
+my $bytes = read_source($source);
+my $cleanup = effective_cleanup($is_stdin);
+
+if ($cleanup eq 'scissors') {
+    $bytes = truncate_at_scissors($bytes) if editor_was_used();
+}
+elsif ($cleanup eq 'strip') {
+    $bytes = strip_comments($bytes);
+}
+
+my $title = find_title($bytes);
+defined $title
+    or fail("no commit title found (the message is empty or contains only comments)");
+
+my $decoded;
+eval {
+    $decoded = decode('UTF-8', $title, FB_CROAK);
+    1;
+} or do {
+    my $error = $@ || 'unknown decoding error';
+    $error =~ s/\s+\z//;
+    fail("title is not valid UTF-8 ($error)");
+};
+
+my $lowercase = lc $decoded;
+if ($decoded ne $lowercase) {
+    print STDERR "$PROGRAM: title must be entirely lowercase, including type, scope, acronyms, and description\n";
+    print STDERR "$PROGRAM: got:      ", encode('UTF-8', $decoded), "\n";
+    print STDERR "$PROGRAM: expected: ", encode('UTF-8', $lowercase), "\n";
+    exit 1;
+}
+
+exit 0;

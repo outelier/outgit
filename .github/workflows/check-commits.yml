@@ -1,0 +1,89 @@
+name: check-commits
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check-commits:
+    name: check-commits
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check commit messages
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+
+          fail() { echo "::error::$*" >&2; exit 1; }
+          is_sha() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
+          is_zero() { [[ "$1" =~ ^0+$ ]]; }
+
+          validator=scripts/check-commits
+          [[ -f "$validator" ]] || fail "$validator is missing"
+          [[ -x "$validator" ]] || fail "$validator is not executable"
+
+          case "$EVENT_NAME" in
+            pull_request)
+              if ! is_sha "$BASE_SHA" || is_zero "$BASE_SHA"; then
+                fail "invalid pull_request base SHA"
+              fi
+              if ! is_sha "$HEAD_SHA" || is_zero "$HEAD_SHA"; then
+                fail "invalid pull_request head SHA"
+              fi
+              range="$BASE_SHA..$HEAD_SHA"
+              ;;
+            push)
+              if ! is_sha "$AFTER_SHA"; then
+                fail "invalid push after SHA"
+              fi
+              if is_zero "$AFTER_SHA"; then
+                echo "Branch deletion detected; nothing to check."
+                exit 0
+              fi
+              if ! is_sha "$BEFORE_SHA"; then
+                fail "invalid push before SHA"
+              fi
+              if is_zero "$BEFORE_SHA"; then
+                range="$AFTER_SHA"
+              else
+                range="$BEFORE_SHA..$AFTER_SHA"
+              fi
+              ;;
+            *)
+              fail "unsupported event: $EVENT_NAME"
+              ;;
+          esac
+
+          if ! commits="$(git rev-list --reverse "$range")"; then
+            fail "cannot enumerate commits in $range"
+          fi
+
+          count=0
+          while IFS= read -r commit; do
+            [[ -n "$commit" ]] || continue
+            if ! git show --encoding=none -s --format=%B "$commit" | "$validator" -; then
+              fail "commit $commit failed $validator"
+            fi
+            count=$((count + 1))
+          done <<< "$commits"
+
+          if (( count == 0 )); then
+            fail "no commits found in $range"
+          fi
+          echo "Checked $count commit(s) in $range."
