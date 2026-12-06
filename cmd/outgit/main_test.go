@@ -109,6 +109,23 @@ func TestBinaryRecoverJSONPreservesRefusal(t *testing.T) {
 	}
 }
 
+func TestBinaryRunOnStagedAcceptsInheritedWindowsDriveEntry(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows drive working-directory environment entry")
+	}
+	dir := t.TempDir()
+	gitCommand(t, dir, "init", "--quiet")
+	writeBinaryFile(t, dir, "a.txt", "a\n")
+	gitCommand(t, dir, "add", "--", "a.txt")
+	writeRunOnStagedConfig(t, dir, "[[git, --version]]")
+	cmd := exec.CommandContext(t.Context(), buildTestBinary(t), "--cwd", dir, "run-on-staged")
+	cmd.Env = append(os.Environ(), `=C:=C:\`)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "[probe] git version") {
+		t.Fatalf("run-on-staged with drive entry: %v\n%s", err, out)
+	}
+}
+
 func TestBinaryRunOnStagedJSONKeepsChildStreamsOnStderr(t *testing.T) {
 	dir := t.TempDir()
 	gitCommand(t, dir, "init", "--quiet")

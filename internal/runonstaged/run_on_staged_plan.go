@@ -121,7 +121,7 @@ func BuildPlan(_ context.Context, repo gitx.Repository, cfg config.Config, files
 		plan.Tasks = append(plan.Tasks, PlannedTask{
 			Name:     task.Name,
 			Cwd:      cwd,
-			Env:      env,
+			Env:      effectiveEnv(nil, task.Env, goos),
 			Commands: commands,
 			Matched:  matchedSet(matched),
 		})

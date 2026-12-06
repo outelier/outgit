@@ -207,6 +207,7 @@ func TestBuildPlanResolvesCwdFromGitRootNotNestedCwd(t *testing.T) {
 }
 
 func TestTaskEnvAndCwdPlan(t *testing.T) {
+	t.Setenv("OUTGIT_INHERITED_FIXTURE", "keep inherited")
 	root := t.TempDir()
 	task := config.RunOnStagedTask{
 		Name:     "secret",
@@ -216,8 +217,9 @@ func TestTaskEnvAndCwdPlan(t *testing.T) {
 	}
 	plan := testPlan(t, root, []string{"a.go"}, nil, "linux", task)
 	env := plan.Tasks[0].Env
-	if !contains(env, "OUTGIT_SECRET=s3cr3t") || !contains(env, "ZED=1") || !contains(env, "ALPHA=a") {
-		t.Fatalf("env is missing overrides: %d entries", len(env))
+	want := []string{"ALPHA=a", "OUTGIT_SECRET=s3cr3t", "ZED=1"}
+	if !reflect.DeepEqual(env, want) {
+		t.Fatalf("planned %d environment entries, want only the %d task overrides", len(env), len(want))
 	}
 	encoded, err := json.Marshal(plan.View())
 	if err != nil {
@@ -541,15 +543,6 @@ func keys(set map[string]struct{}) []string {
 func intersects(left, right map[string]struct{}) bool {
 	for key := range left {
 		if _, exists := right[key]; exists {
-			return true
-		}
-	}
-	return false
-}
-
-func contains(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
 			return true
 		}
 	}

@@ -250,9 +250,8 @@ func runTask(ctx context.Context, task PlannedTask, out, errOut *lineWriter) *ta
 		if err := ctx.Err(); err != nil {
 			return &taskFailure{command: commandName(argv), cause: err}
 		}
-		// execx.Run merges Env over the inherited process environment. Plan.Env
-		// is already the full effective environment, so the overlay is
-		// idempotent while still allowing nil for direct callers/tests.
+		// Only configured overrides go to execx. Inherited Windows drive
+		// entries (such as =C:) are not valid overrides.
 		err := execx.Run(ctx, execx.Command{
 			Argv: argv,
 			Dir:  task.Cwd,

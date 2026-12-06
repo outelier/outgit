@@ -17,22 +17,30 @@ import (
 
 	"github.com/outelier/core/gitx"
 	"github.com/outelier/core/lockx"
-	"github.com/outelier/outgit/internal/testgit"
 )
 
 func testRepo(t *testing.T) (string, gitx.Repository) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := testgit.Init(context.Background(), dir); err != nil {
-		t.Fatal(err)
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "--quiet", "--template=", dir).CombinedOutput(); err != nil {
+		t.Fatalf("init transaction fixture: %v\n%s", err, out)
 	}
-	repo, err := gitx.Discover(context.Background(), dir)
+	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Windows Git sees long paths under Go's named fixture directories.
-	runGit(t, repo, "config", "core.longpaths", "true")
-	return dir, repo
+	gitDir := filepath.Join(root, ".git")
+	// The fixture owns a fresh, ordinary repository. Set its known config in
+	// one write to avoid repeated Git process startup on Windows runners.
+	config, err := os.OpenFile(filepath.Join(gitDir, "config"), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := config.WriteString("\n[user]\n\tname = Outgit Test Fixture\n\temail = fixture@outgit.invalid\n[core]\n\tautocrlf = false\n\tlongpaths = true\n")
+	if err := errors.Join(writeErr, config.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return dir, gitx.Repository{Root: root, GitDir: gitDir, IndexPath: filepath.Join(gitDir, "index")}
 }
 
 func runGit(t *testing.T, repo gitx.Repository, argv ...string) []byte {
