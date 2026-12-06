@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -639,16 +640,16 @@ func TestFlushFilePreservesReadOnlyPrivateEvidence(t *testing.T) {
 	}
 }
 
-// TestPrivateGitRequestsDurableLooseObjectWrites proves every private Git call
-// requests Git's own loose-object fsync. Git can flush the writable temporary it
-// owns before publishing the read-only object; Windows cannot flush the
-// published artifact afterwards, so that request is the durability guarantee.
-func TestPrivateGitRequestsDurableLooseObjectWrites(t *testing.T) {
+func TestPrivateGitUsesTransactionObjectSettings(t *testing.T) {
 	t.Parallel()
-	txn, _ := startReconcileTransaction(t, "private-git-durable-objects")
+	txn, root := startReconcileTransaction(t, "private-git-durable-objects")
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", root, "config", "core.longpaths", "false").CombinedOutput(); err != nil {
+		t.Fatalf("configure disposable repo: %v\n%s", err, out)
+	}
 	for _, config := range []struct{ key, want string }{
 		{key: "core.fsync", want: "loose-object"},
 		{key: "core.fsyncMethod", want: "fsync"},
+		{key: "core.longpaths", want: "true"},
 	} {
 		var output bytes.Buffer
 		if err := txn.privateGit(context.Background(), nil, &output, "config", "get", config.key); err != nil {

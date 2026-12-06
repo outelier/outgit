@@ -31,12 +31,12 @@ func (t *Transaction) objectsDir() string {
 	return filepath.Join(t.reconcileDir(), "objects")
 }
 
-// privateGitDurability makes Git flush each loose object it writes through the
-// writable temporary it owns. Git publishes objects read-only, and Windows
-// rejects FlushFileBuffers on a read-only handle, so this request (a full fsync,
-// not the weaker platform default such as macOS writeout-only) is what keeps the
-// private snapshot durable there; the substrate re-verifies the artifact.
-var privateGitDurability = []string{"-c", "core.fsync=loose-object", "-c", "core.fsyncMethod=fsync"}
+var privateGitOptions = []string{
+	// Git can flush its writable temporary before publishing the read-only object.
+	"-c", "core.fsync=loose-object", "-c", "core.fsyncMethod=fsync",
+	// Outgit's private object paths can exceed the Git for Windows default limit.
+	"-c", "core.longpaths=true",
+}
 
 // privateGit runs Git with an isolated object directory and without ambient
 // alternates. execx.Env cannot remove variables, so this helper builds a
@@ -59,7 +59,7 @@ func (t *Transaction) privateGit(ctx context.Context, in io.Reader, out io.Write
 		"GIT_OBJECT_DIRECTORY="+t.objectsDir(),
 		"GIT_TERMINAL_PROMPT=0",
 	)
-	command := exec.CommandContext(ctx, "git", slices.Concat(privateGitDurability, argv)...)
+	command := exec.CommandContext(ctx, "git", slices.Concat(privateGitOptions, argv)...)
 	command.Dir = t.Root
 	command.Env = env
 	command.Stdin = in
