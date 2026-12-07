@@ -183,6 +183,8 @@ func (t *Transaction) captureOriginals(ctx context.Context, worktree map[string]
 	return nil
 }
 
+var diffIndexChtimes = os.Chtimes
+
 // preparePartials detects the partially staged paths and materializes the staged
 // base with checkout-index --prefix (so checkout conversions are real bytes).
 // The exact raw original worktree content was already captured once in Prepare
@@ -192,7 +194,12 @@ func (t *Transaction) preparePartials(ctx context.Context, matched []string, ent
 		return nil, nil
 	}
 	// Git diff can refresh stat data even with --no-optional-locks. Use a
-	// private index so it can still distinguish stat-only and content changes.
+	// private index with the original mtime so Git still checks rapid edits
+	// whose cached stat data appear unchanged.
+	info, err := os.Stat(t.IndexPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat index for unstaged diff: %w", err)
+	}
 	data, err := os.ReadFile(t.IndexPath)
 	if err != nil {
 		return nil, fmt.Errorf("read index for unstaged diff: %w", err)
@@ -200,6 +207,9 @@ func (t *Transaction) preparePartials(ctx context.Context, matched []string, ent
 	diffIndex := filepath.Join(t.Dir, "diff-index")
 	if err := writeFileAtomic(diffIndex, data); err != nil {
 		return nil, fmt.Errorf("copy index for unstaged diff: %w", err)
+	}
+	if err := diffIndexChtimes(diffIndex, info.ModTime(), info.ModTime()); err != nil {
+		return nil, fmt.Errorf("preserve index timestamp for unstaged diff: %w", err)
 	}
 	argv := []string{"--literal-pathspecs", "diff", "--name-only", "-z", "--diff-filter=ACMR", "--"}
 	argv = append(argv, matched...)

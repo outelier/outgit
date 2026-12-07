@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // zeroOID is a syntactically valid object ID that no fixture can contain.
@@ -167,6 +168,15 @@ func TestPreparePartialsFailureBranches(t *testing.T) {
 	t.Run("missing effective index", func(t *testing.T) {
 		txn, _ := startReconcileTransaction(t, "partials-missing-index")
 		_, err := txn.preparePartials(ctx, []string{"a.txt"}, nil, nil)
+		requirePlainFailure(t, err, "stat index for unstaged diff")
+	})
+
+	t.Run("unreadable effective index", func(t *testing.T) {
+		txn, _ := startReconcileTransaction(t, "partials-unreadable-index")
+		if err := os.Mkdir(txn.IndexPath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, err := txn.preparePartials(ctx, []string{"a.txt"}, nil, nil)
 		requirePlainFailure(t, err, "read index for unstaged diff")
 	})
 
@@ -248,6 +258,20 @@ func TestPreparePartialsFailureBranches(t *testing.T) {
 			t.Fatalf("preparePartials error = %v, want ErrRecoveryRequired", err)
 		}
 	})
+}
+
+func TestPreparePartialsRefusesDiffIndexTimestampFailure(t *testing.T) {
+	txn, root := startReconcileTransaction(t, "partials-index-timestamp")
+	writeTestFile(t, root, "a.txt", "staged\n")
+	stage(t, *txn.Repo, "a.txt")
+	before := indexSnapshot(t, txn)
+
+	original := diffIndexChtimes
+	t.Cleanup(func() { diffIndexChtimes = original })
+	diffIndexChtimes = func(string, time.Time, time.Time) error { return os.ErrPermission }
+	_, err := txn.preparePartials(t.Context(), []string{"a.txt"}, nil, nil)
+	requirePlainFailure(t, err, "preserve index timestamp for unstaged diff")
+	requireIndexSHA(t, txn, before)
 }
 
 func TestPrepareCandidatesFailureBranches(t *testing.T) {

@@ -2140,9 +2140,22 @@ func TestBinaryPartialReconciliation(t *testing.T) {
 
 	t.Run("changed_binary_is_a_safe_conflict", func(t *testing.T) {
 		root, repo := testRepo(t)
+		runGit(t, repo, "config", "core.trustctime", "false")
+		path := filepath.Join(root, "a.bin")
+		stamp := time.Unix(1600000000, 0)
 		writeTestFile(t, root, "a.bin", staged)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
 		stage(t, repo, "a.bin")
+		// Match the cached stat data but make Git check contents when the staged
+		// file and the index have the same modification time.
 		writeTestFile(t, root, "a.bin", unstaged)
+		for _, name := range []string{path, repo.IndexPath} {
+			if err := os.Chtimes(name, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+		}
 		indexBefore := fileSHA(t, repo.IndexPath)
 
 		txn, err := Begin(context.Background(), repo, "binary-refuse")
@@ -2155,6 +2168,9 @@ func TestBinaryPartialReconciliation(t *testing.T) {
 		}
 		if err := txn.IsolateUnstaged(context.Background(), []string{"a.bin"}); err != nil {
 			t.Fatal(err)
+		}
+		if got := readTestFile(t, root, "a.bin"); got != staged {
+			t.Fatalf("isolated a.bin = %q, want staged bytes %q", got, staged)
 		}
 		if err := txn.StartTasks(context.Background()); err != nil {
 			t.Fatal(err)
