@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,18 +34,18 @@ func TestStatusReportsForeignNonRegularAndOmitsAbsentUnrelated(t *testing.T) {
 	}
 }
 
-func TestCompanionStatusDetectsForeignWithoutRecord(t *testing.T) {
+func TestInspectReportsForeignHookWithoutRecord(t *testing.T) {
 	repo, _ := testRepository(t)
-	hook := filepath.Join(repo.GitDir, "hooks", string(CompanionPostCommit))
+	hook := filepath.Join(repo.GitDir, "hooks", PostCommitHook)
 	if err := os.WriteFile(hook, []byte("foreign\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	status, err := (Store{Repo: &repo}).CompanionStatus(context.Background(), CompanionPostCommit)
+	status, err := (Store{Repo: &repo}).Inspect(context.Background(), PostCommitHook)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.State != "foreign" || status.Owned || !status.Internal {
-		t.Fatalf("status = %#v, want foreign internal companion", status)
+	if status.State != "foreign" || status.Owned || status.Configured || status.Internal {
+		t.Fatalf("status = %#v, want foreign hook without roles", status)
 	}
 }
 
@@ -66,7 +67,7 @@ func TestRejectsRedirectInsideWorktree(t *testing.T) {
 	if err := runGit(root, "config", "core.hooksPath", "redirect"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err == nil || !strings.Contains(err.Error(), "unsafe") {
+	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Fatalf("install through redirected hooks path: %v", err)
 	}
 	entries, err := os.ReadDir(target)
@@ -90,7 +91,7 @@ func TestInstallCreatesNestedCustomHooksDirectory(t *testing.T) {
 	if err := runGit(root, "config", "core.hooksPath", "custom/hook dir"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "custom", "hook dir", "pre-commit")); err != nil {
@@ -124,7 +125,7 @@ func TestDefaultHooksAreCommonAcrossLinkedWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := Store{Repo: &repo}
-	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	statuses, err := (Store{Repo: &linked}).Status(t.Context())
@@ -162,7 +163,7 @@ func TestHooksPathPreservesDirectoryWhitespaceAndPhysicalAlias(t *testing.T) {
 	if err := runGit(root, "config", "core.hooksPath", name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	registryBytes, err := os.ReadFile(filepath.Join(repo.GitDir, "outgit", "hooks.json"))
@@ -196,16 +197,18 @@ func TestRejectsInvalidRegistryMetadata(t *testing.T) {
 		{"schema unsupported", `{"schema_version":2,"hooks":{}}`, "invalid hook registry"},
 		{"hooks null", `{"schema_version":1,"hooks":null}`, "invalid hook registry"},
 		{"missing internal flag", `{"schema_version":1,"hooks":{"pre-commit":{}}}`, "missing internal flag"},
-		{"digest wrong length", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"00","internal":false}}}`, "invalid SHA-256"},
-		{"missing time", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","internal":false}}}`, "missing installed_at"},
+		{"missing configured flag", `{"schema_version":1,"hooks":{"pre-commit":{"internal":false}}}`, "missing configured flag"},
+		{"missing role", `{"schema_version":1,"hooks":{"pre-commit":{"configured":false,"internal":false}}}`, "missing hook role"},
+		{"digest wrong length", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"00","configured":true,"internal":false}}}`, "invalid SHA-256"},
+		{"missing time", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","configured":true,"internal":false}}}`, "missing installed_at"},
 		{"duplicate schema key", `{"schema_version":1,"schema_version":1,"hooks":{}}`, "decode hook registry"},
 		{"unknown top-level key", `{"schema_version":1,"hooks":{},"extra":true}`, "decode hook registry"},
 		{"schema type mismatch", `{"schema_version":"1","hooks":{}}`, "decode hook registry"},
-		{"unknown hook", `{"schema_version":1,"hooks":{"unknown":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","internal":false}}}`, "invalid hook registry key"},
-		{"digest", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"bad","installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","internal":false}}}`, "invalid SHA-256"},
-		{"time", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"not-time","hooks_path":"/tmp/hooks","internal":false}}}`, "decode hook registry"},
-		{"path", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"2026-01-01T00:00:00Z","hooks_path":"relative","internal":false}}}`, "invalid hooks_path"},
-		{"internal flag", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","internal":true}}}`, "invalid internal flag"},
+		{"unknown hook", `{"schema_version":1,"hooks":{"unknown":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","configured":true,"internal":false}}}`, "invalid hook registry key"},
+		{"digest", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"bad","installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","configured":true,"internal":false}}}`, "invalid SHA-256"},
+		{"time", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"not-time","hooks_path":"/tmp/hooks","configured":true,"internal":false}}}`, "decode hook registry"},
+		{"path", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"2026-01-01T00:00:00Z","hooks_path":"relative","configured":true,"internal":false}}}`, "invalid hooks_path"},
+		{"internal flag", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":"0000000000000000000000000000000000000000000000000000000000000000","installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","configured":true,"internal":true}}}`, "invalid internal flag"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -274,7 +277,7 @@ func TestTrimGitLinePreservesExactWhitespace(t *testing.T) {
 func TestStatusReportsRegisteredMissingHookAsDrifted(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(repo.GitDir, "hooks", "pre-commit")); err != nil {
@@ -352,7 +355,7 @@ func TestLinkedWorktreeUsesCommonOutgitRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Store{Repo: &linked}).Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := (Store{Repo: &linked}).Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	commonRegistry := filepath.Join(repo.GitDir, "outgit", "hooks.json")
@@ -372,8 +375,8 @@ func TestRegistryRejectsStrictMalformedShapes(t *testing.T) {
 	}{
 		{"hooks wrong type", `{"schema_version":1,"hooks":[]}`, "decode hook registry"},
 		{"record wrong type", `{"schema_version":1,"hooks":{"pre-commit":"record"}}`, "decode hook registry"},
-		{"record field wrong type", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":1,"installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","internal":false}}}`, "decode hook registry"},
-		{"missing record field", `{"schema_version":1,"hooks":{"pre-commit":{"installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","internal":false}}}`, "invalid SHA-256"},
+		{"record field wrong type", `{"schema_version":1,"hooks":{"pre-commit":{"sha256":1,"installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","configured":true,"internal":false}}}`, "decode hook registry"},
+		{"missing record field", `{"schema_version":1,"hooks":{"pre-commit":{"installed_at":"2026-01-01T00:00:00Z","hooks_path":"/tmp/hooks","configured":true,"internal":false}}}`, "invalid SHA-256"},
 		{"duplicate record key", `{"schema_version":1,"hooks":{"pre-commit":{},"pre-commit":{}}}`, "decode hook registry"},
 	}
 	for _, tc := range cases {
@@ -402,8 +405,8 @@ func TestStoreRejectsInvalidRepositoryAndPreservesLeaseOnOperationError(t *testi
 		t.Fatal("accepted unavailable Git repository")
 	}
 	store := Store{Repo: &repo}
-	if _, err := store.Uninstall(t.Context(), []string{"post-commit"}); err == nil {
-		t.Fatal("ordinary uninstall accepted companion name")
+	if _, err := store.Uninstall(t.Context(), []string{"post-commit"}); err == nil || !strings.Contains(err.Error(), "absent") {
+		t.Fatalf("uninstall missing post-commit: %v", err)
 	}
 	if _, err := store.Uninstall(t.Context(), []string{"pre-commit"}); err == nil || !strings.Contains(err.Error(), "absent") {
 		t.Fatalf("uninstall missing hook: %v", err)
@@ -529,7 +532,7 @@ func TestStoreReportsFilesystemAndGitMetadataFailures(t *testing.T) {
 	}
 	// Model the hooks directory becoming unreadable after path validation.
 	state.hooks = blocked
-	if state, _, err := state.loadHooks([]string{"pre-commit"}, false); err == nil {
+	if state, _, err := state.loadHooks([]string{"pre-commit"}); err == nil {
 		state.close()
 		t.Fatal("read hook metadata through a non-directory")
 	}
@@ -579,10 +582,149 @@ func TestStoreRejectsNilRepoAndRelativeBinary(t *testing.T) {
 		t.Fatalf("nil repository error = %v", err)
 	}
 	repo, _ := testRepository(t)
-	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, "relative"); err == nil || !strings.Contains(err.Error(), "absolute") {
+	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, "relative", false); err == nil || !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("relative binary error = %v", err)
 	}
-	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit", "pre-commit"}, testBinary(t)); err != nil {
+	if _, err := (Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit", "pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPreviewRegisteredListsRecordsAndReportsFailures(t *testing.T) {
+	t.Run("records", func(t *testing.T) {
+		repo, _ := testRepository(t)
+		store := Store{Repo: &repo}
+		if _, err := store.Install(t.Context(), []string{"pre-push", "pre-commit"}, testBinary(t), false); err != nil {
+			t.Fatal(err)
+		}
+		names, err := store.PreviewRegistered(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(names, []string{"pre-commit", "pre-push"}) {
+			t.Fatalf("PreviewRegistered() = %v, want sorted recorded hooks", names)
+		}
+	})
+
+	t.Run("nil repository", func(t *testing.T) {
+		if _, err := (Store{}).PreviewRegistered(t.Context()); err == nil || !strings.Contains(err.Error(), "repository is nil") {
+			t.Fatalf("PreviewRegistered() error = %v, want nil repository", err)
+		}
+	})
+
+	t.Run("git failure", func(t *testing.T) {
+		repo, _ := testRepository(t)
+		bad := repo
+		bad.Root = filepath.Join(t.TempDir(), "missing")
+		if _, err := (Store{Repo: &bad}).PreviewRegistered(t.Context()); err == nil {
+			t.Fatal("PreviewRegistered() accepted an unavailable repository")
+		}
+	})
+
+	t.Run("unsafe registry directory", func(t *testing.T) {
+		repo, _ := testRepository(t)
+		if err := os.WriteFile(filepath.Join(repo.GitDir, "outgit"), []byte("not a directory"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (Store{Repo: &repo}).PreviewRegistered(t.Context()); err == nil || !strings.Contains(err.Error(), "unsafe hook registry directory") {
+			t.Fatalf("PreviewRegistered() error = %v, want unsafe registry directory", err)
+		}
+	})
+
+	t.Run("invalid registry", func(t *testing.T) {
+		repo, _ := testRepository(t)
+		registryDir := filepath.Join(repo.GitDir, "outgit")
+		if err := os.MkdirAll(registryDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(registryDir, "hooks.json"), []byte(`{"schema_version":2,"hooks":{}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (Store{Repo: &repo}).PreviewRegistered(t.Context()); err == nil || !strings.Contains(err.Error(), "invalid hook registry") {
+			t.Fatalf("PreviewRegistered() error = %v, want invalid registry", err)
+		}
+	})
+}
+
+func TestRegistryPathInCommonValidatesPhysicalDirectory(t *testing.T) {
+	if _, err := registryPathInCommon(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing common directory: %v", err)
+	}
+	common := t.TempDir()
+	if err := os.WriteFile(filepath.Join(common, "outgit"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registryPathInCommon(common); err == nil || !strings.Contains(err.Error(), "unsafe hook registry directory") {
+		t.Fatalf("non-directory registry: %v", err)
+	}
+	valid := t.TempDir()
+	physical, err := filepath.EvalSymlinks(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := registryPathInCommon(valid)
+	if err != nil || !samePath(got, filepath.Join(physical, "outgit", "hooks.json")) {
+		t.Fatalf("registry path = %q, %v", got, err)
+	}
+}
+
+func TestInspectManyReportsHooksInOrderUnderOneLease(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := store.InspectMany(t.Context(), "pre-commit", "post-commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 2 {
+		t.Fatalf("statuses = %#v, want two rows", statuses)
+	}
+	if pre := statuses[0]; pre.Name != "pre-commit" || !pre.Owned || !pre.Configured || pre.Internal {
+		t.Fatalf("pre-commit = %#v", pre)
+	}
+	if post := statuses[1]; post.Name != "post-commit" || !post.Owned || post.Configured || !post.Internal {
+		t.Fatalf("post-commit = %#v", post)
+	}
+}
+
+func TestInspectManyRefusesHeldRegistryLease(t *testing.T) {
+	repo, _ := testRepository(t)
+	if err := os.MkdirAll(filepath.Join(repo.GitDir, "outgit"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := lockx.Acquire(filepath.Join(repo.GitDir, "outgit", "hooks.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lease.Close() }()
+	if _, err := (Store{Repo: &repo}).InspectMany(t.Context(), "pre-commit", "post-commit"); !errors.Is(err, lockx.ErrHeld) {
+		t.Fatalf("InspectMany error = %v, want lockx.ErrHeld", err)
+	}
+}
+
+func TestInspectReportsOneHook(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
+		t.Fatal(err)
+	}
+	pre, err := store.Inspect(t.Context(), "pre-commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pre.Owned || !pre.Configured || pre.Internal {
+		t.Fatalf("pre-commit = %#v", pre)
+	}
+	post, err := store.Inspect(t.Context(), "post-commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !post.Owned || post.Configured || !post.Internal {
+		t.Fatalf("post-commit = %#v", post)
+	}
+	if _, err := store.Inspect(t.Context(), "not-a-hook"); err == nil {
+		t.Fatal("Inspect accepted an unknown hook name")
 	}
 }

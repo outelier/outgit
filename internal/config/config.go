@@ -52,7 +52,27 @@ func (c Config) Validate(workDir string) error {
 	return validateConfig(c, workDir)
 }
 
-func SupportedHookNames() []string { return []string{"commit-msg", "pre-commit", "pre-push"} }
+// supportedHookNames covers Husky's development hooks plus local ref and index changes.
+var supportedHookNames = []string{
+	"applypatch-msg",
+	"commit-msg",
+	"post-applypatch",
+	"post-checkout",
+	"post-commit",
+	"post-index-change",
+	"post-merge",
+	"post-rewrite",
+	"pre-applypatch",
+	"pre-auto-gc",
+	"pre-commit",
+	"pre-merge-commit",
+	"pre-push",
+	"pre-rebase",
+	"prepare-commit-msg",
+	"reference-transaction",
+}
+
+func SupportedHookNames() []string { return slices.Clone(supportedHookNames) }
 
 // ValidateHookCommand reports whether a hook command is a non-empty executable
 // followed by arguments that only use whole-element {args} placeholders. A
@@ -85,7 +105,7 @@ func validateCommand(command []string, allowed, kind string) error {
 
 var placeholderToken = regexp.MustCompile(`\{[A-Za-z_][A-Za-z0-9_]*\}`)
 
-func IsHookName(name string) bool { return slices.Contains(SupportedHookNames(), name) }
+func IsHookName(name string) bool { return slices.Contains(supportedHookNames, name) }
 
 func (c Config) HookNames() []string {
 	result := make([]string, 0, len(c.Hooks))

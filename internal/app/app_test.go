@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -47,12 +50,12 @@ func TestHooksRejectsMissingArgumentsAndUnknownCommand(t *testing.T) {
 	}
 }
 
-func TestHooksRejectsPostCommitBeforeRepositoryLookup(t *testing.T) {
+func TestHooksPostCommitRequiresRepository(t *testing.T) {
 	dir := t.TempDir()
 	var out, errOut bytes.Buffer
 	code := cli.Run(context.Background(), []string{"--cwd", dir, "hooks", "install", "post-commit"}, cli.Streams{Out: &out, Err: &errOut}, New("devel"))
-	if code != cli.ExitUsage {
-		t.Fatalf("exit = %d, want %d; stderr=%q", code, cli.ExitUsage, errOut.String())
+	if code != cli.ExitError {
+		t.Fatalf("exit = %d, want %d; stderr=%q", code, cli.ExitError, errOut.String())
 	}
 	if out.Len() != 0 {
 		t.Fatalf("stdout = %q", out.String())
@@ -94,7 +97,7 @@ func TestHooksLifecycleJSONIsSortedAndExact(t *testing.T) {
 	if install.code != cli.ExitOK {
 		t.Fatalf("install exit = %d, stderr=%q", install.code, install.err)
 	}
-	if install.out != "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"internal\":false},{\"name\":\"pre-push\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"internal\":false}]}\n" {
+	if install.out != "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"configured\":true,\"internal\":false},{\"name\":\"pre-push\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"configured\":true,\"internal\":false}]}\n" {
 		t.Fatalf("install JSON = %q", install.out)
 	}
 	status := runCLI(t, dir, "", "--json", "hooks", "status")
@@ -105,32 +108,33 @@ func TestHooksLifecycleJSONIsSortedAndExact(t *testing.T) {
 	if uninstall.code != cli.ExitOK {
 		t.Fatalf("uninstall exit = %d, stderr=%q", uninstall.code, uninstall.err)
 	}
-	if uninstall.out != "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"absent\",\"owned\":false,\"drifted\":false,\"internal\":false},{\"name\":\"pre-push\",\"state\":\"absent\",\"owned\":false,\"drifted\":false,\"internal\":false}]}\n" {
+	if uninstall.out != "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"absent\",\"owned\":false,\"drifted\":false,\"configured\":false,\"internal\":false},{\"name\":\"pre-push\",\"state\":\"absent\",\"owned\":false,\"drifted\":false,\"configured\":false,\"internal\":false}]}\n" {
 		t.Fatalf("uninstall JSON = %q", uninstall.out)
 	}
 }
 
-func TestHooksCompanionLifecycleUsesTypedCLIPath(t *testing.T) {
+func TestHooksPostCommitUsesOrdinaryCLIPath(t *testing.T) {
 	dir := initRepository(t)
-	install := runCLI(t, dir, "", "--json", "hooks", "install", "--companion", "post-commit")
+	configPath := writeConfig(t, dir, "version: 1\nhooks:\n  post-commit: [[tool]]\n")
+	install := runCLI(t, dir, configPath, "--json", "hooks", "install", "post-commit")
 	if install.code != cli.ExitOK || !strings.Contains(install.out, `"name":"post-commit"`) {
-		t.Fatalf("companion install = %d %q (%s)", install.code, install.out, install.err)
+		t.Fatalf("post-commit install = %d %q (%s)", install.code, install.out, install.err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".git", "hooks", "post-commit")); err != nil {
 		t.Fatal(err)
 	}
 	status := runCLI(t, dir, "", "--json", "hooks", "status")
 	if status.code != cli.ExitOK || status.out != install.out {
-		t.Fatalf("status missed the installed companion = %d %q (%s)", status.code, status.out, status.err)
+		t.Fatalf("status missed the installed post-commit = %d %q (%s)", status.code, status.out, status.err)
 	}
 
-	uninstall := runCLI(t, dir, "", "--json", "hooks", "uninstall", "--companion", "post-commit")
+	uninstall := runCLI(t, dir, configPath, "--json", "hooks", "uninstall", "post-commit")
 	if uninstall.code != cli.ExitOK || !strings.Contains(uninstall.out, `"state":"absent"`) {
-		t.Fatalf("companion uninstall = %d %q (%s)", uninstall.code, uninstall.out, uninstall.err)
+		t.Fatalf("post-commit uninstall = %d %q (%s)", uninstall.code, uninstall.out, uninstall.err)
 	}
 }
 
-func TestHooksStatusCompanionFlagIsUsageError(t *testing.T) {
+func TestHooksStatusRejectsExtraArguments(t *testing.T) {
 	dir := t.TempDir()
 	result := runCLI(t, dir, "", "hooks", "status", "--companion", "post-commit")
 	if result.code != cli.ExitUsage {
@@ -224,7 +228,7 @@ func TestRealCLIStatusJSONAndOperationalExit(t *testing.T) {
 		t.Fatalf("real install exit = %d, stderr=%q", install.code, install.err)
 	}
 	status := runRealCLI(t, dir, "", "--json", "hooks", "status")
-	want := "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"internal\":false},{\"name\":\"pre-push\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"internal\":false}]}\n"
+	want := "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"configured\":true,\"internal\":false},{\"name\":\"pre-push\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"configured\":true,\"internal\":false}]}\n"
 	if status.code != cli.ExitOK || status.out != want {
 		t.Fatalf("real status = %d %q (%s), want %q", status.code, status.out, status.err, want)
 	}
@@ -260,34 +264,28 @@ func TestRealCLIContentionExit(t *testing.T) {
 
 func TestHooksMutationSurfacesExecutableFailure(t *testing.T) {
 	dir := initRepository(t)
+	configPath := writeConfig(t, dir, "version: 1\nhooks:\n  post-commit: [[tool]]\n")
 	a := New("devel").(*App)
 	a.executable = func() (string, error) { return "", errors.New("executable unavailable") }
-	err := a.Run(context.Background(), cli.Invocation{CWD: dir, Args: []string{"hooks", "install", "--companion", "post-commit"}})
+	err := a.Run(context.Background(), cli.Invocation{CWD: dir, ConfigPath: configPath, Args: []string{"hooks", "install", "post-commit"}})
 	if err == nil || !strings.Contains(err.Error(), "executable unavailable") {
 		t.Fatalf("error = %v, want executable failure", err)
 	}
 }
 
-func TestHooksCompanionMutationFailuresAreOperational(t *testing.T) {
+func TestHooksPostCommitMutationFailuresAreOperational(t *testing.T) {
 	dir := initRepository(t)
-	missing := runCLI(t, dir, "", "hooks", "uninstall", "--companion", "post-commit")
+	configPath := writeConfig(t, dir, "version: 1\nhooks:\n  post-commit: [[tool]]\n")
+	missing := runCLI(t, dir, configPath, "hooks", "uninstall", "post-commit")
 	if missing.code != cli.ExitError {
-		t.Fatalf("missing companion exit = %d, want %d (%s)", missing.code, cli.ExitError, missing.err)
+		t.Fatalf("missing post-commit exit = %d, want %d (%s)", missing.code, cli.ExitError, missing.err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, ".git", "hooks", "post-commit"), []byte("foreign\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	foreign := runCLI(t, dir, "", "hooks", "install", "--companion", "post-commit")
+	foreign := runCLI(t, dir, configPath, "hooks", "install", "post-commit")
 	if foreign.code != cli.ExitError {
-		t.Fatalf("foreign companion exit = %d, want %d (%s)", foreign.code, cli.ExitError, foreign.err)
-	}
-}
-
-func TestParseHookMutationRejectsBadCompanion(t *testing.T) {
-	for _, args := range [][]string{{"--companion"}, {"--companion", "wrong"}, {"--companion", "post-commit", "extra"}} {
-		if _, _, err := parseHookMutation(args); err == nil {
-			t.Fatalf("args %q returned nil error", args)
-		}
+		t.Fatalf("foreign post-commit exit = %d, want %d (%s)", foreign.code, cli.ExitError, foreign.err)
 	}
 }
 
@@ -314,11 +312,11 @@ func TestHooksStatusFiltersUnrelatedHooksWithoutConfig(t *testing.T) {
 	if result := runCLI(t, dir, configPath, "hooks", "install", "pre-commit"); result.code != cli.ExitOK {
 		t.Fatalf("install = %d (%s)", result.code, result.err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".git", "hooks", "applypatch-msg"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".git", "hooks", "not-a-git-hook"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	status := runCLI(t, dir, "", "--json", "hooks", "status")
-	want := "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"internal\":false}]}\n"
+	want := "{\"schema_version\":1,\"hooks\":[{\"name\":\"pre-commit\",\"state\":\"owned\",\"owned\":true,\"drifted\":false,\"configured\":true,\"internal\":false}]}\n"
 	if status.code != cli.ExitOK || status.out != want {
 		t.Fatalf("status = %d %q (%s), want %q", status.code, status.out, status.err, want)
 	}
@@ -780,5 +778,515 @@ func writeRepoFile(t *testing.T, dir, name, contents string) {
 	}
 	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+const cleanupHooksConfig = `version: 1
+hooks:
+  pre-commit:
+    - [outgit, run-on-staged]
+  post-commit:
+    - [tool]
+run-on-staged:
+  tasks:
+    - name: format
+      include: ["*.txt"]
+      commands: [[tool]]
+`
+
+type hookStatusRow struct {
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	Owned      bool   `json:"owned"`
+	Drifted    bool   `json:"drifted"`
+	Configured bool   `json:"configured"`
+	Internal   bool   `json:"internal"`
+}
+
+func decodeHookStatuses(t *testing.T, payload string) []hookStatusRow {
+	t.Helper()
+	var envelope struct {
+		SchemaVersion int             `json:"schema_version"`
+		Hooks         []hookStatusRow `json:"hooks"`
+	}
+	if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
+		t.Fatalf("decode status %q: %v", payload, err)
+	}
+	if envelope.SchemaVersion != 1 {
+		t.Fatalf("schema version = %d", envelope.SchemaVersion)
+	}
+	return envelope.Hooks
+}
+
+func hookStatus(t *testing.T, dir, configPath string) []hookStatusRow {
+	t.Helper()
+	result := runCLI(t, dir, configPath, "--json", "hooks", "status")
+	if result.code != cli.ExitOK {
+		t.Fatalf("status exit = %d (%s)", result.code, result.err)
+	}
+	return decodeHookStatuses(t, result.out)
+}
+
+func statusFor(rows []hookStatusRow, name string) (hookStatusRow, int) {
+	count := 0
+	var found hookStatusRow
+	for _, row := range rows {
+		if row.Name == name {
+			found = row
+			count++
+		}
+	}
+	return found, count
+}
+
+func readFileIfExists(t *testing.T, path string) ([]byte, bool, os.FileInfo) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data, true, info
+}
+
+func assertUnchanged(t *testing.T, path string, want []byte, wantPresent bool) {
+	t.Helper()
+	got, present, _ := readFileIfExists(t, path)
+	if present != wantPresent {
+		t.Fatalf("%s presence = %v, want %v", path, present, wantPresent)
+	}
+	if wantPresent && !bytes.Equal(got, want) {
+		t.Fatalf("%s bytes = %q, want %q", path, got, want)
+	}
+}
+
+func installPreCommit(t *testing.T, dir, configPath string) {
+	t.Helper()
+	result := runCLI(t, dir, configPath, "hooks", "install", "pre-commit")
+	if result.code != cli.ExitOK {
+		t.Fatalf("install pre-commit exit = %d (%s)", result.code, result.err)
+	}
+}
+
+func TestHookInstallBatchPreservesForeignPostCommit(t *testing.T) {
+	t.Run("foreign post-commit", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		hooksDir := filepath.Join(dir, ".git", "hooks")
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		foreignPath := filepath.Join(hooksDir, "post-commit")
+		foreign := []byte("#!/bin/sh\nforeign post-commit\n")
+		if err := os.WriteFile(foreignPath, foreign, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		indexPath := filepath.Join(dir, ".git", "index")
+		indexBefore, indexPresent, indexInfo := readFileIfExists(t, indexPath)
+		registryPath := filepath.Join(dir, ".git", "outgit", "hooks.json")
+
+		result := runCLI(t, dir, configPath, "hooks", "install", "pre-commit")
+		if result.code != cli.ExitError {
+			t.Fatalf("install exit = %d, want %d (%s)", result.code, cli.ExitError, result.err)
+		}
+		assertUnchanged(t, foreignPath, foreign, true)
+		assertUnchanged(t, filepath.Join(hooksDir, "pre-commit"), nil, false)
+		assertUnchanged(t, registryPath, nil, false)
+		indexAfter, indexAfterPresent, indexAfterInfo := readFileIfExists(t, indexPath)
+		if indexPresent != indexAfterPresent || !bytes.Equal(indexBefore, indexAfter) {
+			t.Fatal("hook install changed the Git index")
+		}
+		if indexPresent && !os.SameFile(indexInfo, indexAfterInfo) {
+			t.Fatal("hook install replaced the Git index")
+		}
+	})
+
+	t.Run("drifted owned post-commit", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		if result := runCLI(t, dir, configPath, "hooks", "install", "post-commit"); result.code != cli.ExitOK {
+			t.Fatalf("install post-commit exit = %d (%s)", result.code, result.err)
+		}
+		hooksDir := filepath.Join(dir, ".git", "hooks")
+		postPath := filepath.Join(hooksDir, "post-commit")
+		drifted := []byte("#!/bin/sh\nedited by hand\n")
+		if err := os.WriteFile(postPath, drifted, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		registryPath := filepath.Join(dir, ".git", "outgit", "hooks.json")
+		registryBefore, _, _ := readFileIfExists(t, registryPath)
+
+		result := runCLI(t, dir, configPath, "hooks", "install", "pre-commit")
+		if result.code != cli.ExitError {
+			t.Fatalf("install exit = %d, want %d (%s)", result.code, cli.ExitError, result.err)
+		}
+		assertUnchanged(t, postPath, drifted, true)
+		assertUnchanged(t, filepath.Join(hooksDir, "pre-commit"), nil, false)
+		assertUnchanged(t, registryPath, registryBefore, true)
+	})
+}
+
+func TestPostCommitHookRoles(t *testing.T) {
+	t.Run("cleanup then configured commands", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		installPreCommit(t, dir, configPath)
+
+		postPath := filepath.Join(dir, ".git", "hooks", "post-commit")
+		wrapperAfterCleanup, present, _ := readFileIfExists(t, postPath)
+		if !present {
+			t.Fatal("pre-commit install did not add the cleanup wrapper")
+		}
+		rows := hookStatus(t, dir, "")
+		if len(rows) != 2 {
+			t.Fatalf("status rows = %#v, want exactly pre-commit and post-commit", rows)
+		}
+		post, count := statusFor(rows, "post-commit")
+		if count != 1 || post.State != "owned" || !post.Owned || post.Configured || !post.Internal {
+			t.Fatalf("cleanup post-commit = %#v", post)
+		}
+		pre, count := statusFor(rows, "pre-commit")
+		if count != 1 || !pre.Owned || !pre.Configured || pre.Internal {
+			t.Fatalf("pre-commit = %#v", pre)
+		}
+
+		registryPath := filepath.Join(dir, ".git", "outgit", "hooks.json")
+		registryBefore := mustRead(t, registryPath)
+
+		if result := runCLI(t, dir, configPath, "hooks", "install", "post-commit"); result.code != cli.ExitOK {
+			t.Fatalf("install post-commit exit = %d (%s)", result.code, result.err)
+		}
+		wrapperAfterInstall, _, _ := readFileIfExists(t, postPath)
+		if !bytes.Equal(wrapperAfterCleanup, wrapperAfterInstall) {
+			t.Fatal("enabling configured commands rewrote the post-commit wrapper")
+		}
+		var before, after struct {
+			Hooks map[string]struct {
+				SHA256      string `json:"sha256"`
+				InstalledAt string `json:"installed_at"`
+			} `json:"hooks"`
+		}
+		if err := json.Unmarshal(registryBefore, &before); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(mustRead(t, registryPath), &after); err != nil {
+			t.Fatal(err)
+		}
+		if before.Hooks["post-commit"].InstalledAt != after.Hooks["post-commit"].InstalledAt || before.Hooks["post-commit"].SHA256 != after.Hooks["post-commit"].SHA256 {
+			t.Fatal("enabling configured commands changed install identity")
+		}
+		post, _ = statusFor(hookStatus(t, dir, ""), "post-commit")
+		if !post.Owned || !post.Configured || !post.Internal {
+			t.Fatalf("configured cleanup post-commit = %#v", post)
+		}
+
+		if result := runCLI(t, dir, configPath, "hooks", "uninstall", "post-commit"); result.code != cli.ExitOK {
+			t.Fatalf("uninstall post-commit exit = %d (%s)", result.code, result.err)
+		}
+		post, _ = statusFor(hookStatus(t, dir, ""), "post-commit")
+		if !post.Owned || post.Configured || !post.Internal {
+			t.Fatalf("cleanup-only post-commit = %#v", post)
+		}
+		assertUnchanged(t, postPath, wrapperAfterCleanup, true)
+	})
+
+	t.Run("configured then cleanup", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		if result := runCLI(t, dir, configPath, "hooks", "install", "post-commit"); result.code != cli.ExitOK {
+			t.Fatalf("install post-commit exit = %d (%s)", result.code, result.err)
+		}
+		postPath := filepath.Join(dir, ".git", "hooks", "post-commit")
+		before, _, _ := readFileIfExists(t, postPath)
+		installPreCommit(t, dir, configPath)
+
+		post, _ := statusFor(hookStatus(t, dir, ""), "post-commit")
+		if !post.Owned || !post.Configured || !post.Internal {
+			t.Fatalf("post-commit after pre-commit install = %#v", post)
+		}
+		assertUnchanged(t, postPath, before, true)
+
+		if result := runCLI(t, dir, configPath, "hooks", "uninstall", "pre-commit"); result.code != cli.ExitOK {
+			t.Fatalf("uninstall pre-commit exit = %d (%s)", result.code, result.err)
+		}
+		post, _ = statusFor(hookStatus(t, dir, ""), "post-commit")
+		if !post.Owned || !post.Configured || post.Internal {
+			t.Fatalf("post-commit after pre-commit uninstall = %#v", post)
+		}
+		assertUnchanged(t, postPath, before, true)
+	})
+
+	t.Run("reinstalling pre-commit without the run-on-staged command drops cleanup", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		installPreCommit(t, dir, configPath)
+		if _, present, _ := readFileIfExists(t, filepath.Join(dir, ".git", "hooks", "post-commit")); !present {
+			t.Fatal("cleanup wrapper was not installed")
+		}
+
+		writeConfig(t, dir, "version: 1\nhooks:\n  pre-commit: [[tool]]\n")
+		installPreCommit(t, dir, configPath)
+		assertUnchanged(t, filepath.Join(dir, ".git", "hooks", "post-commit"), nil, false)
+		rows := hookStatus(t, dir, "")
+		if len(rows) != 1 || rows[0].Name != "pre-commit" {
+			t.Fatalf("status after cleanup removal = %#v", rows)
+		}
+	})
+
+	t.Run("plain pre-commit installs no cleanup role", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, "version: 1\nhooks:\n  pre-commit: [[tool]]\n")
+		installPreCommit(t, dir, configPath)
+		assertUnchanged(t, filepath.Join(dir, ".git", "hooks", "post-commit"), nil, false)
+		rows := hookStatus(t, dir, "")
+		if len(rows) != 1 || rows[0].Name != "pre-commit" || rows[0].Internal {
+			t.Fatalf("plain pre-commit status = %#v", rows)
+		}
+	})
+
+	t.Run("dry run reports the automatic cleanup target", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		result := runCLI(t, dir, configPath, "--dry-run", "--json", "hooks", "install", "pre-commit")
+		if result.code != cli.ExitOK {
+			t.Fatalf("dry run exit = %d (%s)", result.code, result.err)
+		}
+		var payload struct {
+			Hooks []string `json:"hooks"`
+		}
+		if err := json.Unmarshal([]byte(result.out), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(payload.Hooks, ",") != "post-commit,pre-commit" {
+			t.Fatalf("dry-run hooks = %#v", payload.Hooks)
+		}
+		assertUnchanged(t, filepath.Join(dir, ".git", "hooks", "pre-commit"), nil, false)
+		assertUnchanged(t, filepath.Join(dir, ".git", "hooks", "post-commit"), nil, false)
+	})
+
+	t.Run("repeated and duplicate install is idempotent", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		result := runCLI(t, dir, configPath, "hooks", "install", "post-commit", "pre-commit", "post-commit")
+		if result.code != cli.ExitOK {
+			t.Fatalf("install exit = %d (%s)", result.code, result.err)
+		}
+		rows := hookStatus(t, dir, "")
+		if len(rows) != 2 {
+			t.Fatalf("status rows = %#v", rows)
+		}
+		_, count := statusFor(rows, "post-commit")
+		if count != 1 {
+			t.Fatalf("post-commit rows = %d", count)
+		}
+		if !sort.SliceIsSorted(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name }) {
+			t.Fatalf("status rows are not sorted: %#v", rows)
+		}
+		postPath := filepath.Join(dir, ".git", "hooks", "post-commit")
+		before, _, _ := readFileIfExists(t, postPath)
+		if result := runCLI(t, dir, configPath, "hooks", "install", "post-commit"); result.code != cli.ExitOK {
+			t.Fatalf("repeat install exit = %d (%s)", result.code, result.err)
+		}
+		assertUnchanged(t, postPath, before, true)
+	})
+
+	t.Run("uninstall without usable YAML", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		installPreCommit(t, dir, configPath)
+		if err := os.Remove(configPath); err != nil {
+			t.Fatal(err)
+		}
+		if result := runCLI(t, dir, "", "hooks", "uninstall"); result.code != cli.ExitOK {
+			t.Fatalf("no-name uninstall without YAML exit = %d (%s)", result.code, result.err)
+		}
+		rows := hookStatus(t, dir, "")
+		if len(rows) != 0 {
+			t.Fatalf("status after uninstall = %#v", rows)
+		}
+
+		dir = initRepository(t)
+		configPath = writeConfig(t, dir, cleanupHooksConfig)
+		installPreCommit(t, dir, configPath)
+		writeConfig(t, dir, "version: [\ninvalid\n")
+		if result := runCLI(t, dir, configPath, "hooks", "uninstall", "post-commit"); result.code != cli.ExitOK {
+			t.Fatalf("uninstall post-commit with invalid YAML exit = %d (%s)", result.code, result.err)
+		}
+	})
+
+	t.Run("no-name uninstall never removes a foreign file", func(t *testing.T) {
+		dir := initRepository(t)
+		configPath := writeConfig(t, dir, cleanupHooksConfig)
+		installPreCommit(t, dir, configPath)
+		foreignPath := filepath.Join(dir, ".git", "hooks", "pre-push")
+		foreign := []byte("#!/bin/sh\nforeign\n")
+		if err := os.WriteFile(foreignPath, foreign, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if result := runCLI(t, dir, "", "hooks", "uninstall"); result.code != cli.ExitOK {
+			t.Fatalf("no-name uninstall exit = %d (%s)", result.code, result.err)
+		}
+		assertUnchanged(t, foreignPath, foreign, true)
+	})
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// snapshotTree records every path's mode and regular-file bytes so a preview
+// can be proven not to create, remove, or rewrite repository metadata.
+func snapshotTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	result := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		record := info.Mode().String()
+		if info.Mode().IsRegular() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			record += ":" + string(data)
+		}
+		result[rel] = record
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestUninstallDryRunDoesNotTouchRegistryMetadata(t *testing.T) {
+	t.Run("fresh repository", func(t *testing.T) {
+		dir := initRepository(t)
+		before := snapshotTree(t, dir)
+		result := runCLI(t, dir, "", "--json", "--dry-run", "hooks", "uninstall")
+		if result.code != cli.ExitOK {
+			t.Fatalf("exit = %d, want 0 (%s)", result.code, result.err)
+		}
+		want := "{\"schema_version\":1,\"action\":\"uninstall\",\"hooks\":[],\"dry_run\":true}\n"
+		if result.out != want {
+			t.Fatalf("stdout = %q, want %q", result.out, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git", "outgit")); !os.IsNotExist(err) {
+			t.Fatalf("dry run created registry metadata: %v", err)
+		}
+		if after := snapshotTree(t, dir); !reflect.DeepEqual(before, after) {
+			t.Fatalf("dry run changed the repository:\nbefore %#v\nafter  %#v", before, after)
+		}
+	})
+
+	t.Run("existing live lease", func(t *testing.T) {
+		dir := initRepository(t)
+		repo, err := gitx.Discover(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lockDir := filepath.Join(repo.GitDir, "outgit")
+		if err := os.MkdirAll(lockDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		lease, err := lockx.Acquire(filepath.Join(lockDir, "hooks.lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = lease.Close() }()
+		before := snapshotTree(t, dir)
+		result := runCLI(t, dir, "", "--json", "--dry-run", "hooks", "uninstall")
+		if result.code != cli.ExitOK {
+			t.Fatalf("exit = %d, want 0 (%s)", result.code, result.err)
+		}
+		if after := snapshotTree(t, dir); !reflect.DeepEqual(before, after) {
+			t.Fatalf("dry run changed a leased repository:\nbefore %#v\nafter  %#v", before, after)
+		}
+	})
+
+	t.Run("registered names without live ownership", func(t *testing.T) {
+		dir, configPath := configuredRepository(t)
+		if result := runCLI(t, dir, configPath, "hooks", "install", "pre-commit"); result.code != cli.ExitOK {
+			t.Fatalf("install exit = %d (%s)", result.code, result.err)
+		}
+		if err := os.Remove(filepath.Join(dir, ".git", "hooks", "pre-commit")); err != nil {
+			t.Fatal(err)
+		}
+		result := runCLI(t, dir, "", "--json", "--dry-run", "hooks", "uninstall")
+		if result.code != cli.ExitOK {
+			t.Fatalf("exit = %d, want 0 (%s)", result.code, result.err)
+		}
+		want := "{\"schema_version\":1,\"action\":\"uninstall\",\"hooks\":[\"pre-commit\"],\"dry_run\":true}\n"
+		if result.out != want {
+			t.Fatalf("stdout = %q, want %q", result.out, want)
+		}
+	})
+
+	t.Run("explicit names do not read the registry", func(t *testing.T) {
+		dir := initRepository(t)
+		result := runCLI(t, dir, "", "--json", "--dry-run", "hooks", "uninstall", "pre-commit")
+		if result.code != cli.ExitOK {
+			t.Fatalf("exit = %d, want 0 (%s)", result.code, result.err)
+		}
+		want := "{\"schema_version\":1,\"action\":\"uninstall\",\"hooks\":[\"pre-commit\"],\"dry_run\":true}\n"
+		if result.out != want {
+			t.Fatalf("stdout = %q, want %q", result.out, want)
+		}
+	})
+
+	t.Run("malformed registry preview fails", func(t *testing.T) {
+		dir, repo := recoveryRepository(t)
+		writeBrokenHookRegistry(t, repo)
+		result := runCLI(t, dir, "", "--dry-run", "hooks", "uninstall")
+		if result.code == cli.ExitOK || result.err == "" {
+			t.Fatalf("exit = %d, stderr = %q", result.code, result.err)
+		}
+	})
+}
+
+func TestHookCommandsRejectInvalidNames(t *testing.T) {
+	dir := initRepository(t)
+	for _, action := range []string{"install", "uninstall"} {
+		result := runCLI(t, dir, "", "hooks", action, "bogus")
+		if result.code != cli.ExitUsage {
+			t.Fatalf("%s exit = %d, want %d (%s)", action, result.code, cli.ExitUsage, result.err)
+		}
+	}
+}
+
+func TestUninstallWithoutNamesSurfacesStatusFailure(t *testing.T) {
+	dir, repo := recoveryRepository(t)
+	if err := os.MkdirAll(filepath.Join(repo.GitDir, "outgit"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := lockx.Acquire(filepath.Join(repo.GitDir, "outgit", "hooks.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lease.Close() }()
+
+	result := runCLI(t, dir, "", "hooks", "uninstall")
+	if result.code != cli.ExitRecovery || result.err == "" {
+		t.Fatalf("exit = %d, stderr = %q", result.code, result.err)
 	}
 }

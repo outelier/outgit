@@ -24,10 +24,15 @@ import (
 
 type Store struct{ Repo *gitx.Repository }
 
+// PostCommitHook is the single wrapper that can carry either the configured
+// commands reason or the automatic path-limited cleanup reason.
+const PostCommitHook = "post-commit"
+
 type Record struct {
 	SHA256      string    `json:"sha256"`
 	InstalledAt time.Time `json:"installed_at"`
 	HooksPath   string    `json:"hooks_path"`
+	Configured  bool      `json:"configured"`
 	Internal    bool      `json:"internal"`
 }
 
@@ -36,26 +41,15 @@ type Registry struct {
 	Hooks         map[string]Record `json:"hooks"`
 }
 
+// Status reports one hook. Configured means the user installed that hook's
+// commands; Internal means automatic path-limited cleanup is enabled.
 type Status struct {
-	Name     string `json:"name"`
-	State    string `json:"state"`
-	Owned    bool   `json:"owned"`
-	Drifted  bool   `json:"drifted"`
-	Internal bool   `json:"internal"`
-}
-
-func (s Store) Install(ctx context.Context, names []string, binary string) ([]Status, error) {
-	if err := validateNames(names); err != nil {
-		return nil, err
-	}
-	return s.install(ctx, names, binary, false)
-}
-
-func (s Store) Uninstall(ctx context.Context, names []string) ([]Status, error) {
-	if err := validateNames(names); err != nil {
-		return nil, err
-	}
-	return s.uninstall(ctx, names, false)
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	Owned      bool   `json:"owned"`
+	Drifted    bool   `json:"drifted"`
+	Configured bool   `json:"configured"`
+	Internal   bool   `json:"internal"`
 }
 
 func validateNames(names []string) error {
@@ -73,17 +67,9 @@ func (s Store) Status(ctx context.Context) ([]Status, error) {
 		return nil, err
 	}
 	defer state.close()
-	entries, err := state.inspectAll(config.SupportedHookNames(), false)
+	entries, err := state.inspectAll(config.SupportedHookNames())
 	if err != nil {
 		return nil, err
-	}
-	companion := string(CompanionPostCommit)
-	if _, registered := state.registry.Hooks[companion]; registered {
-		internal, err := state.inspectAll([]string{companion}, true)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, internal...)
 	}
 	var result []Status
 	for _, entry := range entries {
@@ -95,16 +81,86 @@ func (s Store) Status(ctx context.Context) ([]Status, error) {
 	return result, nil
 }
 
-func (s Store) openHooks(ctx context.Context, names []string, internal bool) (*storeState, []inspectedHook, error) {
+// Inspect reports one hook without inspecting the rest of the supported set.
+func (s Store) Inspect(ctx context.Context, name string) (Status, error) {
+	if !config.IsHookName(name) {
+		return Status{}, fmt.Errorf("invalid hook name %q", name)
+	}
+	state, err := s.open(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	defer state.close()
+	status, _, err := state.inspect(name)
+	return status, err
+}
+
+// InspectMany inspects the named hooks under one registry lease and reports
+// their statuses in the supplied order. The first inspection failure is
+// returned once, without retrying or splitting the lease.
+func (s Store) InspectMany(ctx context.Context, names ...string) ([]Status, error) {
+	state, entries, err := s.openHooks(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	defer state.close()
+	statuses := make([]Status, 0, len(entries))
+	for _, entry := range entries {
+		statuses = append(statuses, entry.status)
+	}
+	return statuses, nil
+}
+
+// PreviewRegistered lists recorded hooks from the atomically published registry
+// without acquiring the lease or creating registry metadata. It is a preview:
+// it reports records, not live file ownership or actual removals.
+func (s Store) PreviewRegistered(ctx context.Context) ([]string, error) {
+	if s.Repo == nil {
+		return nil, errors.New("repository is nil")
+	}
+	commonOutput, err := s.gitPath(ctx, "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	registryPath, err := registryPathInCommon(commonOutput)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := readRegistry(registryPath)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(registry.Hooks))
+	for name := range registry.Hooks {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// registryPathInCommon validates the physical Git common directory and returns
+// its registry path without acquiring the lease or creating registry metadata.
+func registryPathInCommon(commonOutput string) (string, error) {
+	common, err := filepath.EvalSymlinks(commonOutput)
+	if err != nil {
+		return "", fmt.Errorf("resolve physical Git common directory: %w", err)
+	}
+	if err := validateDirectories(common, "outgit"); err != nil {
+		return "", fmt.Errorf("unsafe hook registry directory: %w", err)
+	}
+	return filepath.Join(common, "outgit", "hooks.json"), nil
+}
+
+func (s Store) openHooks(ctx context.Context, names []string) (*storeState, []inspectedHook, error) {
 	state, err := s.open(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	return state.loadHooks(names, internal)
+	return state.loadHooks(names)
 }
 
-func (s *storeState) loadHooks(names []string, internal bool) (*storeState, []inspectedHook, error) {
-	entries, err := s.inspectAll(names, internal)
+func (s *storeState) loadHooks(names []string) (*storeState, []inspectedHook, error) {
+	entries, err := s.inspectAll(names)
 	if err != nil {
 		s.close()
 		return nil, nil, err
@@ -184,7 +240,7 @@ func (s Store) hooksPath(ctx context.Context, common string) (string, error) {
 }
 
 func configuredHooksPath(ctx context.Context, repo *gitx.Repository) (string, error) {
-	value, err := repo.Run(ctx, "config", "--null", "--path", "--get", "core.hooksPath")
+	value, err := repo.Run(ctx, "config", "get", "--null", "--type=path", "core.hooksPath")
 	var exit *execx.ExitError
 	if errors.As(err, &exit) && exit.Code == 1 {
 		return "", nil
@@ -293,7 +349,8 @@ func readRegistry(path string) (Registry, error) {
 		SchemaVersion int `json:"schema_version"`
 		Hooks         map[string]struct {
 			Record
-			Internal *bool `json:"internal"`
+			Configured *bool `json:"configured"`
+			Internal   *bool `json:"internal"`
 		} `json:"hooks"`
 	}
 	if err := json.Unmarshal(file.data, &wire, json.RejectUnknownMembers(true)); err != nil {
@@ -304,15 +361,18 @@ func readRegistry(path string) (Registry, error) {
 	}
 	registry := Registry{SchemaVersion: 1, Hooks: make(map[string]Record, len(wire.Hooks))}
 	for name, entry := range wire.Hooks {
-		internal := name == string(CompanionPostCommit)
-		if !internal && !config.IsHookName(name) {
+		if !config.IsHookName(name) {
 			return Registry{}, fmt.Errorf("invalid hook registry key %q", name)
 		}
 		if entry.Internal == nil {
 			return Registry{}, fmt.Errorf("missing internal flag for hook %q", name)
 		}
+		if entry.Configured == nil {
+			return Registry{}, fmt.Errorf("missing configured flag for hook %q", name)
+		}
 		entry.Record.Internal = *entry.Internal
-		if err := validateRecord(entry.Record, internal); err != nil {
+		entry.Record.Configured = *entry.Configured
+		if err := validateRecord(name, entry.Record); err != nil {
 			return Registry{}, fmt.Errorf("invalid hook registry record %q: %w", name, err)
 		}
 		registry.Hooks[name] = entry.Record
@@ -320,9 +380,12 @@ func readRegistry(path string) (Registry, error) {
 	return registry, nil
 }
 
-func validateRecord(record Record, internal bool) error {
-	if record.Internal != internal {
+func validateRecord(name string, record Record) error {
+	if record.Internal && name != PostCommitHook {
 		return errors.New("invalid internal flag")
+	}
+	if !record.Configured && !record.Internal {
+		return errors.New("missing hook role")
 	}
 	digest, err := hex.DecodeString(record.SHA256)
 	if err != nil || len(digest) != sha256.Size {
@@ -400,10 +463,10 @@ type inspectedHook struct {
 	file   fileSnapshot
 }
 
-func (s *storeState) inspectAll(names []string, internal bool) ([]inspectedHook, error) {
+func (s *storeState) inspectAll(names []string) ([]inspectedHook, error) {
 	result := make([]inspectedHook, 0, len(names))
 	for _, name := range names {
-		status, file, err := s.inspect(name, internal)
+		status, file, err := s.inspect(name)
 		if err != nil {
 			return nil, err
 		}
@@ -412,9 +475,13 @@ func (s *storeState) inspectAll(names []string, internal bool) ([]inspectedHook,
 	return result, nil
 }
 
-func (s *storeState) inspect(name string, internal bool) (Status, fileSnapshot, error) {
-	status := Status{Name: name, Internal: internal}
+func (s *storeState) inspect(name string) (Status, fileSnapshot, error) {
+	status := Status{Name: name}
 	record, recorded := s.registry.Hooks[name]
+	if recorded {
+		status.Configured = record.Configured
+		status.Internal = record.Internal
+	}
 	matchingPath := recorded && samePath(record.HooksPath, s.hooks)
 	entry, err := snapshotHookFile(s.hooks, name, matchingPath)
 	if err != nil {

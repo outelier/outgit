@@ -54,16 +54,12 @@ func (a *App) runOnStaged(ctx context.Context, inv cli.Invocation) error {
 
 func requirePathLimitedHooks(ctx context.Context, repo gitx.Repository) error {
 	store := hooks.Store{Repo: &repo}
-	statuses, err := store.Status(ctx)
+	statuses, err := store.InspectMany(ctx, "pre-commit", "post-commit")
 	if err != nil {
 		return err
 	}
-	var pre, post bool
-	for _, status := range statuses {
-		pre = pre || status.Name == "pre-commit" && status.Owned
-		post = post || status.Name == "post-commit" && status.Owned && status.Internal
-	}
-	if !pre || !post {
+	pre, post := statuses[0], statuses[1]
+	if !pre.Owned || !post.Owned || !post.Internal {
 		return errors.New("path-limited Run on Staged requires owned pre-commit and post-commit hooks")
 	}
 	return nil

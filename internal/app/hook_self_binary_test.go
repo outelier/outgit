@@ -125,7 +125,7 @@ func selfBinaryRepository(t *testing.T, binary string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (hooks.Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := (hooks.Store{Repo: &repo}).Install(t.Context(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 

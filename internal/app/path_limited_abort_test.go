@@ -18,7 +18,7 @@ func TestRecoverAfterCommitMessageHookRejectsPathLimitedCommit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../../cmd/outgit").CombinedOutput(); err != nil {
+	if out, err := pathLimitedCommand(t, "", "go", "build", "-o", binary, "../../cmd/outgit"); err != nil {
 		t.Fatalf("build outgit: %v\n%s", err, out)
 	}
 
@@ -33,9 +33,7 @@ func TestRecoverAfterCommitMessageHookRejectsPathLimitedCommit(t *testing.T) {
 			root := initRepository(t)
 			run := func(want int, program string, args ...string) []byte {
 				t.Helper()
-				cmd := exec.CommandContext(t.Context(), program, args...)
-				cmd.Dir = root
-				result, err := cmd.CombinedOutput()
+				result, err := pathLimitedCommand(t, root, program, args...)
 				if err == nil && want == 0 {
 					return result
 				}
@@ -74,18 +72,22 @@ func TestRecoverAfterCommitMessageHookRejectsPathLimitedCommit(t *testing.T) {
 			writeRepoFile(t, root, "a.txt", "unformatted\n")
 			writeRepoFile(t, root, "b.txt", "unrelated staging\n")
 			run(0, "git", "add", "a.txt", "b.txt")
+			marker := filepath.Join(t.TempDir(), "pre-commit-runs")
+			observationPath := filepath.Join(t.TempDir(), "post-commit-observation.jsonl")
 			writeConfig(t, root, fmt.Sprintf(`version: 1
 hooks:
-  pre-commit: [[outgit, run-on-staged]]
+  pre-commit:
+    - [outgit, run-on-staged]
+    - %s
   commit-msg: [%s]
+  post-commit: [%s]
 run-on-staged:
   tasks:
     - name: format
       include: ["*.txt"]
       commands: [%s]
-`, pathLimitedHelperCommand(t, "reject"), pathLimitedHelperCommand(t, "format", "{files}")))
-			run(0, binary, "hooks", "install", "pre-commit", "commit-msg")
-			run(0, binary, "hooks", "install", "--companion", "post-commit")
+`, pathLimitedHelperCommand(t, "count", marker), pathLimitedHelperCommand(t, "reject"), pathLimitedHelperCommand(t, "post-commit-observer", observationPath, "0"), pathLimitedHelperCommand(t, "format", "{files}")))
+			run(0, binary, "hooks", "install", "pre-commit", "commit-msg", "post-commit")
 			out := run(1, "git", "commit", "-m", "aborted", "--", "a.txt")
 			if !strings.Contains(string(out), "rejected-message") {
 				t.Fatalf("commit failed before the rejecting hook: %s", out)
@@ -95,6 +97,12 @@ run-on-staged:
 				t.Fatalf("formatter did not run: %q", got)
 			}
 			staged, ordinary := read(index), read(defaultIndex)
+			if got := len(strings.Split(strings.TrimSpace(string(read(marker))), "\n")); got != 1 {
+				t.Fatalf("pre-commit user command ran %d times before the abort", got)
+			}
+			if observations := readObservations(observationPath); len(observations) != 0 {
+				t.Fatalf("post-commit user command ran for an aborted commit: %#v", observations)
+			}
 			journal := filepath.Join(root, ".git", "outgit", "run-on-staged", "journal.json")
 			evidence := read(journal)
 			out = run(0, binary, "recover", "--dry-run", "--json")
@@ -107,6 +115,12 @@ run-on-staged:
 			}
 			if !bytes.Equal(staged, read(index)) || !bytes.Equal(ordinary, read(defaultIndex)) || !bytes.Equal(head, run(0, "git", "rev-parse", "HEAD")) {
 				t.Fatal("recovery changed a commit or index")
+			}
+			if got := len(strings.Split(strings.TrimSpace(string(read(marker))), "\n")); got != 1 {
+				t.Fatalf("recovery ran the configured pre-commit command: count = %d", got)
+			}
+			if observations := readObservations(observationPath); len(observations) != 0 {
+				t.Fatalf("recovery ran the configured post-commit command: %#v", observations)
 			}
 			if _, err := os.Stat(journal); !os.IsNotExist(err) {
 				t.Fatalf("transaction journal remains after recovery: %v", err)

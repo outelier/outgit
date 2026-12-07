@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,16 +24,22 @@ type App struct {
 	executable      func() (string, error)
 	stdinIsTerminal terminalChecker
 	dispatch        hookDispatch
+	nativeDispatch  nativeHookDispatch
 	wrapperInvoked  func() bool
 }
 
 func New(version string) cli.App {
+	return newApp(version)
+}
+
+func newApp(version string) *App {
 	return &App{
 		version:         version,
 		hooksPath:       queryHooksPath,
 		executable:      os.Executable,
 		stdinIsTerminal: defaultStdinIsTerminal,
 		dispatch:        hooks.Dispatch,
+		nativeDispatch:  hooks.DispatchNative,
 		wrapperInvoked:  defaultWrapperInvocation,
 	}
 }
@@ -125,7 +132,7 @@ func (a *App) Run(ctx context.Context, inv cli.Invocation) error {
 	}
 
 	install := inv.Args[1] == "install"
-	names, companion, err := parseHookMutation(inv.Args[2:])
+	names, err := parseHookNames(inv.Args[2:])
 	if err != nil {
 		return err
 	}
@@ -133,57 +140,85 @@ func (a *App) Run(ctx context.Context, inv cli.Invocation) error {
 	if err != nil {
 		return err
 	}
-	if companion == "" {
-		loaded, err := config.LoadAt(inv.CWD, inv.ConfigPath, repository.Root)
-		if err != nil {
-			return &cli.UsageError{Err: errors.New("configuration error")}
-		}
-		if len(names) == 0 {
-			names = loaded.HookNames()
-		} else {
-			for _, name := range names {
-				if _, ok := loaded.Hooks[name]; !ok {
-					return &cli.UsageError{Err: errors.New("hook is not configured")}
+	store := hooks.Store{Repo: &repository}
+	if !install {
+		if inv.DryRun {
+			selected := names
+			if len(selected) == 0 {
+				selected, err = store.PreviewRegistered(ctx)
+				if err != nil {
+					return hookError(err)
 				}
 			}
+			return writeDryRun(inv, inv.Args[1], selected)
 		}
-	} else {
-		names = []string{string(companion)}
-	}
-	if inv.DryRun {
-		return writeDryRun(inv, inv.Args[1], names)
-	}
-
-	binary := ""
-	if install {
-		binary, err = a.executable()
-		if err != nil {
-			return err
+		if len(names) == 0 {
+			statuses, statusErr := store.Status(ctx)
+			if statusErr != nil {
+				return hookError(statusErr)
+			}
+			names = ownedHookNames(statuses)
 		}
-	}
-	store := hooks.Store{Repo: &repository}
-	if companion != "" {
-		var status hooks.Status
-		if install {
-			status, err = store.InstallCompanion(ctx, companion, binary)
-		} else {
-			status, err = store.UninstallCompanion(ctx, companion)
-		}
+		statuses, err := store.Uninstall(ctx, names)
 		if err != nil {
 			return hookError(err)
 		}
-		return writeStatuses(inv, []hooks.Status{status})
+		return writeStatuses(inv, statuses)
 	}
-	var statuses []hooks.Status
-	if install {
-		statuses, err = store.Install(ctx, names, binary)
+
+	loaded, err := config.LoadAt(inv.CWD, inv.ConfigPath, repository.Root)
+	if err != nil {
+		return &cli.UsageError{Err: errors.New("configuration error")}
+	}
+	if len(names) == 0 {
+		names = loaded.HookNames()
 	} else {
-		statuses, err = store.Uninstall(ctx, names)
+		for _, name := range names {
+			if _, ok := loaded.Hooks[name]; !ok {
+				return &cli.UsageError{Err: errors.New("hook is not configured")}
+			}
+		}
 	}
+	cleanup := cleanupFromConfig(loaded, names)
+	if inv.DryRun {
+		planned := slices.Clone(names)
+		if cleanup && !slices.Contains(planned, hooks.PostCommitHook) {
+			planned = append(planned, hooks.PostCommitHook)
+		}
+		return writeDryRun(inv, inv.Args[1], planned)
+	}
+	binary, err := a.executable()
+	if err != nil {
+		return err
+	}
+	statuses, err := store.Install(ctx, names, binary, cleanup)
 	if err != nil {
 		return hookError(err)
 	}
 	return writeStatuses(inv, statuses)
+}
+
+func ownedHookNames(statuses []hooks.Status) []string {
+	var names []string
+	for _, status := range statuses {
+		if status.Owned {
+			names = append(names, status.Name)
+		}
+	}
+	return names
+}
+
+// cleanupFromConfig recognizes only the documented direct literal command.
+func cleanupFromConfig(cfg config.Config, names []string) bool {
+	if len(names) == 0 || !slices.Contains(names, "pre-commit") {
+		return false
+	}
+	for _, command := range cfg.Hooks["pre-commit"] {
+		if hooks.IsDirectRunOnStaged(command) {
+			return true
+		}
+	}
+	return false
 }
 
 type statusEnvelope struct {
@@ -229,30 +264,20 @@ func writeDryRun(inv cli.Invocation, action string, names []string) error {
 	return nil
 }
 
-func parseHookMutation(args []string) ([]string, hooks.Companion, error) {
-	if len(args) > 0 && args[0] == "--companion" {
-		if len(args) != 2 || args[1] != string(hooks.CompanionPostCommit) {
-			return nil, "", &cli.UsageError{Err: errors.New("invalid companion")}
-		}
-		return nil, hooks.CompanionPostCommit, nil
-	}
-	if len(args) > 0 {
-		for _, name := range args {
-			if !config.IsHookName(name) {
-				return nil, "", &cli.UsageError{Err: errors.New("invalid hook name")}
-			}
-		}
-	}
+func parseHookNames(args []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(args))
 	result := make([]string, 0, len(args))
 	for _, name := range args {
+		if !config.IsHookName(name) {
+			return nil, &cli.UsageError{Err: errors.New("invalid hook name")}
+		}
 		if _, ok := seen[name]; !ok {
 			seen[name] = struct{}{}
 			result = append(result, name)
 		}
 	}
 	sort.Strings(result)
-	return result, "", nil
+	return result, nil
 }
 
 func hookError(err error) error {

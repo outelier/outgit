@@ -56,7 +56,7 @@ func TestInstallRefusesForeignHookBeforeWritingAnything(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	_, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t), false)
 	if err == nil || !strings.Contains(err.Error(), "foreign") {
 		t.Fatalf("Install error = %v, want foreign refusal", err)
 	}
@@ -73,7 +73,7 @@ func TestInstallOwnsAndUninstallRemoves(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
 
-	statuses, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	statuses, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestInstallOwnsAndUninstallRemoves(t *testing.T) {
 func TestModifiedOwnedHookIsDriftedAndRefused(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(repo.GitDir, "hooks", "pre-commit")
@@ -126,7 +126,7 @@ func TestInstallIdempotentForUnchangedWrapper(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
 	binary := testBinary(t)
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(repo.GitDir, "hooks", "pre-commit")
@@ -134,7 +134,7 @@ func TestInstallIdempotentForUnchangedWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(path)
@@ -149,7 +149,7 @@ func TestInstallIdempotentForUnchangedWrapper(t *testing.T) {
 func TestStatusJSONExactShape(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.Install(context.Background(), []string{"pre-push", "pre-commit"}, testBinary(t)); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-push", "pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	statuses, err := store.Status(context.Background())
@@ -174,7 +174,7 @@ func TestStatusJSONExactShape(t *testing.T) {
 func TestRegistryUsesSHA256AndNeverGitIndexLock(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	registryPath := filepath.Join(repo.GitDir, "outgit", "hooks.json")
@@ -210,7 +210,7 @@ func TestRegistryLockSerializesInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = held.Close() }()
-	_, err = (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	_, err = (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t), false)
 	if !errors.Is(err, lockx.ErrHeld) {
 		t.Fatalf("Install error = %v, want lockx.ErrHeld", err)
 	}
@@ -218,8 +218,8 @@ func TestRegistryLockSerializesInstall(t *testing.T) {
 	if _, err := store.Uninstall(t.Context(), []string{"pre-commit"}); !errors.Is(err, lockx.ErrHeld) {
 		t.Fatalf("Uninstall error = %v, want lockx.ErrHeld", err)
 	}
-	if _, err := store.CompanionStatus(t.Context(), CompanionPostCommit); !errors.Is(err, lockx.ErrHeld) {
-		t.Fatalf("CompanionStatus error = %v, want lockx.ErrHeld", err)
+	if _, err := store.Inspect(t.Context(), PostCommitHook); !errors.Is(err, lockx.ErrHeld) {
+		t.Fatalf("Inspect error = %v, want lockx.ErrHeld", err)
 	}
 }
 
@@ -227,7 +227,7 @@ func TestInstallUnchangedLeavesRegistryBytesUntouched(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
 	binary := testBinary(t)
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	registryPath := filepath.Join(repo.GitDir, "outgit", "hooks.json")
@@ -235,7 +235,7 @@ func TestInstallUnchangedLeavesRegistryBytesUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	after, err := os.ReadFile(registryPath)
@@ -280,7 +280,7 @@ func TestInstallPreflightsAllNamesBeforeWriting(t *testing.T) {
 	}
 	registryPath := filepath.Join(repo.GitDir, "outgit", "hooks.json")
 
-	_, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit", "pre-push"}, testBinary(t))
+	_, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit", "pre-push"}, testBinary(t), false)
 	if err == nil || !strings.Contains(err.Error(), `hook "pre-push" is foreign`) {
 		t.Fatalf("Install error = %v, want second-name foreign refusal", err)
 	}
@@ -320,7 +320,7 @@ func TestInstallPreservesIndexLockWhileRegistryLeaseIsHeld(t *testing.T) {
 	}
 	defer func() { _ = held.Close() }()
 
-	_, err = (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t))
+	_, err = (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, testBinary(t), false)
 	if !errors.Is(err, lockx.ErrHeld) {
 		t.Fatalf("Install error = %v, want held registry lease", err)
 	}
@@ -341,7 +341,7 @@ func TestInstallIdempotentPreservesWrapperAndRegistryIdentity(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
 	binary := testBinary(t)
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	hookPath := filepath.Join(repo.GitDir, "hooks", "pre-commit")
@@ -362,7 +362,7 @@ func TestInstallIdempotentPreservesWrapperAndRegistryIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	wrapperInfoAfter, _ := os.Lstat(hookPath)
@@ -375,7 +375,7 @@ func TestInstallIdempotentPreservesWrapperAndRegistryIdentity(t *testing.T) {
 	if !os.SameFile(registryInfo, registryInfoAfter) || !bytes.Equal(registry, registryAfter) {
 		t.Fatal("idempotent install changed registry identity or bytes")
 	}
-	if _, err := store.Install(context.Background(), []string{"pre-push"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-push"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	wrapperInfoAfterSecond, _ := os.Lstat(hookPath)
@@ -587,9 +587,9 @@ func TestRollbackReportsConcurrentReplacementWithoutClobber(t *testing.T) {
 			store := Store{Repo: &repo}
 			binary := testBinary(t)
 			const name = "pre-commit"
-			data := wrapperScript(binary, name, false)
+			data := wrapperScript(binary, name)
 			if action == "uninstall" {
-				if _, err := store.Install(t.Context(), []string{name}, binary); err != nil {
+				if _, err := store.Install(t.Context(), []string{name}, binary, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -639,10 +639,10 @@ func TestRollbackReportsConcurrentReplacementWithoutClobber(t *testing.T) {
 func TestInstallRefusesDifferentExecutableWithoutChangingExistingWrapper(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err == nil || !strings.Contains(err.Error(), "different executable") {
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err == nil || !strings.Contains(err.Error(), "different executable") {
 		t.Fatalf("Install error = %v, want executable mismatch", err)
 	}
 	status, err := store.Status(t.Context())
@@ -752,7 +752,7 @@ func TestUninstallRefusesSymlinkedOwnedHook(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
 	binary := testBinary(t)
-	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary); err != nil {
+	if _, err := store.Install(context.Background(), []string{"pre-commit"}, binary, false); err != nil {
 		t.Fatal(err)
 	}
 	hookPath := filepath.Join(repo.GitDir, "hooks", "pre-commit")
@@ -782,5 +782,455 @@ func TestUninstallRefusesSymlinkedOwnedHook(t *testing.T) {
 	}
 	if !bytes.Equal(got, original) {
 		t.Fatal("symlink target changed")
+	}
+}
+
+func TestInstallRejectsUnknownHookName(t *testing.T) {
+	if _, err := (Store{}).Install(context.Background(), []string{"bogus"}, "binary", false); err == nil || !strings.Contains(err.Error(), "invalid hook name") {
+		t.Fatalf("Install error = %v, want invalid hook name", err)
+	}
+	if _, err := (Store{}).Uninstall(context.Background(), []string{"bogus"}); err == nil || !strings.Contains(err.Error(), "invalid hook name") {
+		t.Fatalf("Uninstall error = %v, want invalid hook name", err)
+	}
+}
+
+func TestEmptyOperationsDoNotCreateRegistry(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if statuses, err := store.Install(context.Background(), nil, testBinary(t), false); err != nil || statuses != nil {
+		t.Fatalf("empty install = %#v, %v", statuses, err)
+	}
+	if statuses, err := store.Uninstall(context.Background(), nil); err != nil || statuses != nil {
+		t.Fatalf("empty uninstall = %#v, %v", statuses, err)
+	}
+	if _, err := os.Stat(filepath.Join(repo.GitDir, "outgit", "hooks.json")); !os.IsNotExist(err) {
+		t.Fatalf("registry stat = %v, want absent", err)
+	}
+}
+
+func TestPlanRolesSkipsAbsentUnrequiredHook(t *testing.T) {
+	state := &storeState{hooks: t.TempDir(), registry: Registry{SchemaVersion: 1, Hooks: map[string]Record{}}}
+	entries := []inspectedHook{{status: Status{Name: "pre-push", State: "absent"}}}
+	plan, statuses, err := state.planRoles(entries, map[string]desiredHook{"pre-push": {}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.empty() || len(statuses) != 0 {
+		t.Fatalf("plan = %#v, statuses = %#v, want a no-op", plan, statuses)
+	}
+}
+
+func TestApplyPlanEmptyIsNoOp(t *testing.T) {
+	state := &storeState{
+		hooks:        t.TempDir(),
+		registryPath: filepath.Join(t.TempDir(), "hooks.json"),
+		registry:     Registry{SchemaVersion: 1, Hooks: map[string]Record{}},
+	}
+	commitCalled := false
+	err := state.applyPlan(hookPlan{}, func() error {
+		commitCalled = true
+		return errors.New("empty plan must not commit")
+	})
+	if err != nil {
+		t.Fatalf("applyPlan(empty) error = %v", err)
+	}
+	if commitCalled {
+		t.Fatal("applyPlan(empty) invoked commit")
+	}
+	if _, err := os.Stat(state.registryPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty plan wrote a registry: %v", err)
+	}
+}
+
+func TestApplyPlanDefaultsToRegistryWriter(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte("new pre-commit\n")
+	state := &storeState{
+		hooks:        dir,
+		registryPath: filepath.Join(t.TempDir(), "hooks.json"),
+		registry:     Registry{SchemaVersion: 1, Hooks: map[string]Record{}},
+	}
+	plan := hookPlan{
+		creates: []hookChange{{name: "pre-commit", file: fileSnapshot{data: data}}},
+		records: map[string]Record{"pre-commit": recordFor("pre-commit", data, dir, true, false)},
+	}
+	if err := state.applyPlan(plan, nil); err != nil {
+		t.Fatalf("applyPlan(nil commit) error = %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "pre-commit")); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("hook bytes = %q, %v", got, err)
+	}
+	registry, err := readRegistry(state.registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record := registry.Hooks["pre-commit"]; record.SHA256 != sha256Bytes(data) || !record.Configured {
+		t.Fatalf("registry record = %#v", record)
+	}
+}
+
+func TestInstallReportsRemovalRefusal(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	binary := testBinary(t)
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, binary, true); err != nil {
+		t.Fatal(err)
+	}
+	postPath := filepath.Join(repo.GitDir, "hooks", PostCommitHook)
+	wrapper, err := os.ReadFile(postPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoy := filepath.Join(t.TempDir(), "decoy")
+	if err := os.WriteFile(decoy, wrapper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	decoyInfo, err := os.Lstat(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the wrapper being replaced between inspection and removal while
+	// keeping identical bytes, so only the file identity differs.
+	replaceInspectionSnapshot(t, func(dir, name string, read bool) (fileSnapshot, error) {
+		if name == PostCommitHook {
+			return fileSnapshot{info: decoyInfo, data: wrapper}, nil
+		}
+		return snapshot(dir, name, read)
+	})
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, binary, false); err == nil || !strings.Contains(err.Error(), "refuse to remove") {
+		t.Fatalf("Install error = %v, want removal refusal", err)
+	}
+	if got, err := os.ReadFile(postPath); err != nil || !bytes.Equal(got, wrapper) {
+		t.Fatalf("post-commit changed: %q, %v", got, err)
+	}
+}
+
+func TestUninstallReportsRemovalRefusal(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	binary := testBinary(t)
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, binary, false); err != nil {
+		t.Fatal(err)
+	}
+	hookPath := filepath.Join(repo.GitDir, "hooks", "pre-commit")
+	wrapper, err := os.ReadFile(hookPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoy := filepath.Join(t.TempDir(), "decoy")
+	if err := os.WriteFile(decoy, wrapper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	decoyInfo, err := os.Lstat(decoy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replaceInspectionSnapshot(t, func(dir, name string, read bool) (fileSnapshot, error) {
+		if name == "pre-commit" {
+			return fileSnapshot{info: decoyInfo, data: wrapper}, nil
+		}
+		return snapshot(dir, name, read)
+	})
+	if _, err := store.Uninstall(t.Context(), []string{"pre-commit"}); err == nil || !strings.Contains(err.Error(), "refuse to remove") {
+		t.Fatalf("Uninstall error = %v, want removal refusal", err)
+	}
+	if _, err := os.Stat(hookPath); err != nil {
+		t.Fatalf("pre-commit disappeared: %v", err)
+	}
+}
+
+func TestUninstallRefusesDriftedPostCommitWithoutBinary(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
+		t.Fatal(err)
+	}
+	postPath := filepath.Join(repo.GitDir, "hooks", PostCommitHook)
+	if err := os.WriteFile(postPath, []byte("drifted\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Uninstall(t.Context(), []string{PostCommitHook}); err == nil || !strings.Contains(err.Error(), "is drifted") {
+		t.Fatalf("Uninstall error = %v, want drifted refusal", err)
+	}
+}
+
+func TestUninstallRemovesSelectedPreAndPostCommit(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := store.Uninstall(t.Context(), []string{"pre-commit", PostCommitHook})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 2 || statuses[0].State != "absent" || statuses[1].State != "absent" {
+		t.Fatalf("uninstall statuses = %#v, want both absent", statuses)
+	}
+	for _, name := range []string{"pre-commit", PostCommitHook} {
+		if _, err := os.Stat(filepath.Join(repo.GitDir, "hooks", name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s stat = %v, want absent", name, err)
+		}
+	}
+}
+
+func TestUninstallPreCommitRemovesAutomaticPostCommit(t *testing.T) {
+	repo, _ := testRepository(t)
+	store := Store{Repo: &repo}
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Uninstall(t.Context(), []string{"pre-commit"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"pre-commit", PostCommitHook} {
+		if _, err := os.Stat(filepath.Join(repo.GitDir, "hooks", name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s stat = %v, want absent", name, err)
+		}
+	}
+}
+
+func TestPlanRolesUpdatesOwnedHookRoles(t *testing.T) {
+	dir := t.TempDir()
+	state := &storeState{
+		hooks: dir,
+		registry: Registry{SchemaVersion: 1, Hooks: map[string]Record{
+			PostCommitHook: recordFor(PostCommitHook, []byte("wrapper"), dir, false, true),
+		}},
+	}
+	entries := []inspectedHook{{status: Status{Name: PostCommitHook, State: "owned", Owned: true, Internal: true}}}
+	desired := map[string]desiredHook{PostCommitHook: {present: true, configured: true, internal: true}}
+	plan, statuses, err := state.planRoles(entries, desired, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, ok := plan.updates[PostCommitHook]
+	if !ok || !updated.Configured || !updated.Internal {
+		t.Fatalf("plan updates = %#v, want an updated post-commit record", plan.updates)
+	}
+	if len(statuses) != 1 || !statuses[0].Configured || !statuses[0].Internal {
+		t.Fatalf("statuses = %#v", statuses)
+	}
+}
+
+func recordFor(name string, data []byte, dir string, configured, internal bool) Record {
+	_ = name
+	return Record{
+		SHA256:      sha256Bytes(data),
+		InstalledAt: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC),
+		HooksPath:   dir,
+		Configured:  configured,
+		Internal:    internal,
+	}
+}
+
+func TestHookMutationRollsBackRolesAndFiles(t *testing.T) {
+	t.Run("publication failure keeps existing bytes modes and registry", func(t *testing.T) {
+		dir := t.TempDir()
+		existing := []byte("existing pre-commit\n")
+		prePath := filepath.Join(dir, "pre-commit")
+		if err := os.WriteFile(prePath, existing, 0o751); err != nil {
+			t.Fatal(err)
+		}
+		foreign := []byte("foreign pre-push\n")
+		foreignPath := filepath.Join(dir, "pre-push")
+		if err := os.WriteFile(foreignPath, foreign, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		registryPath := filepath.Join(t.TempDir(), "hooks.json")
+		registryBefore := []byte(`{"schema_version":1,"hooks":{}}` + "\n")
+		if err := os.WriteFile(registryPath, registryBefore, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		state := &storeState{hooks: dir, registryPath: registryPath, registry: Registry{SchemaVersion: 1, Hooks: map[string]Record{}}}
+
+		plan := hookPlan{
+			creates: []hookChange{
+				{name: "post-commit", file: fileSnapshot{data: []byte("new post-commit\n")}},
+				{name: "pre-push", file: fileSnapshot{data: []byte("new pre-push\n")}},
+			},
+			records: map[string]Record{
+				"post-commit": recordFor("post-commit", []byte("new post-commit\n"), dir, false, true),
+				"pre-push":    recordFor("pre-push", []byte("new pre-push\n"), dir, true, false),
+			},
+		}
+		if err := state.applyPlan(plan, state.writeRegistry); err == nil {
+			t.Fatal("applyPlan unexpectedly published over a foreign file")
+		}
+		got, err := os.ReadFile(prePath)
+		if err != nil || !bytes.Equal(got, existing) {
+			t.Fatalf("existing wrapper changed: %q, %v", got, err)
+		}
+		info, err := os.Stat(prePath)
+		if err != nil || (info.Mode().Perm() != 0o751 && info.Mode().Perm() != 0o755) {
+			t.Fatalf("existing wrapper mode = %v, %v", info, err)
+		}
+		got, err = os.ReadFile(foreignPath)
+		if err != nil || !bytes.Equal(got, foreign) {
+			t.Fatalf("foreign file changed: %q, %v", got, err)
+		}
+		assertNoPostCommit(t, dir)
+		got, err = os.ReadFile(registryPath)
+		if err != nil || !bytes.Equal(got, registryBefore) {
+			t.Fatalf("registry changed: %q, %v", got, err)
+		}
+	})
+
+	t.Run("registry failure restores removed and created wrappers", func(t *testing.T) {
+		dir := t.TempDir()
+		owned := []byte("owned post-commit\n")
+		postPath := filepath.Join(dir, "post-commit")
+		if err := os.WriteFile(postPath, owned, 0o751); err != nil {
+			t.Fatal(err)
+		}
+		postInfo, err := os.Lstat(postPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		registryPath := filepath.Join(t.TempDir(), "hooks.json")
+		registryBefore := []byte(`{"schema_version":1,"hooks":{}}` + "\n")
+		if err := os.WriteFile(registryPath, registryBefore, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		postRecord := recordFor("post-commit", owned, dir, true, true)
+		state := &storeState{
+			hooks:        dir,
+			registryPath: registryPath,
+			registry:     Registry{SchemaVersion: 1, Hooks: map[string]Record{"post-commit": postRecord}},
+		}
+		postSnapshot, err := snapshot(dir, "post-commit", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := hookPlan{
+			creates: []hookChange{{name: "pre-commit", file: fileSnapshot{data: []byte("new pre-commit\n")}}},
+			removes: []hookChange{{name: "post-commit", file: postSnapshot}},
+			records: map[string]Record{"pre-commit": recordFor("pre-commit", []byte("new pre-commit\n"), dir, true, false)},
+		}
+		commitFailure := errors.New("registry replacement failed")
+		err = state.applyPlan(plan, func() error { return commitFailure })
+		if !errors.Is(err, commitFailure) {
+			t.Fatalf("applyPlan error = %v, want %v", err, commitFailure)
+		}
+		got, err := os.ReadFile(postPath)
+		if err != nil || !bytes.Equal(got, owned) {
+			t.Fatalf("removed wrapper not restored: %q, %v", got, err)
+		}
+		restoredInfo, _ := os.Lstat(postPath)
+		if restoredInfo == nil || restoredInfo.Mode().Perm() != postInfo.Mode().Perm() {
+			t.Fatalf("restored wrapper mode = %v, want %v", restoredInfo, postInfo.Mode().Perm())
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, "pre-commit")); !os.IsNotExist(statErr) {
+			t.Fatalf("created wrapper remains: %v", statErr)
+		}
+		got, err = os.ReadFile(registryPath)
+		if err != nil || !bytes.Equal(got, registryBefore) {
+			t.Fatalf("registry changed: %q, %v", got, err)
+		}
+		if state.registry.Hooks["post-commit"] != postRecord {
+			t.Fatalf("in-memory registry not restored: %#v", state.registry.Hooks)
+		}
+	})
+
+	t.Run("rollback never removes an unrelated replacement", func(t *testing.T) {
+		dir := t.TempDir()
+		registryPath := filepath.Join(t.TempDir(), "hooks.json")
+		state := &storeState{hooks: dir, registryPath: registryPath, registry: Registry{SchemaVersion: 1, Hooks: map[string]Record{}}}
+		data := []byte("new pre-commit\n")
+		commitFailure := errors.New("registry replacement failed")
+		plan := hookPlan{
+			creates: []hookChange{
+				{name: "pre-commit", file: fileSnapshot{data: data}},
+				{name: "pre-push", file: fileSnapshot{data: []byte("new pre-push\n")}},
+			},
+			records: map[string]Record{
+				"pre-commit": recordFor("pre-commit", data, dir, true, false),
+				"pre-push":   recordFor("pre-push", []byte("new pre-push\n"), dir, true, false),
+			},
+		}
+		commit := func() error {
+			replacement := filepath.Join(dir, "replacement")
+			if err := os.Rename(filepath.Join(dir, "pre-commit"), replacement); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "pre-commit"), data, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return commitFailure
+		}
+		err := state.applyPlan(plan, commit)
+		if !errors.Is(err, commitFailure) || !strings.Contains(err.Error(), "replaced hook") {
+			t.Fatalf("applyPlan error = %v, want commit and replacement failures", err)
+		}
+		got, err := os.ReadFile(filepath.Join(dir, "pre-commit"))
+		if err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("replacement changed: %q, %v", got, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "replacement")); err != nil {
+			t.Fatalf("unrelated replacement removed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "pre-push")); !os.IsNotExist(err) {
+			t.Fatalf("cleanly created wrapper remains: %v", err)
+		}
+	})
+
+	t.Run("role-only updates leave wrapper bytes and install time unchanged", func(t *testing.T) {
+		repo, _ := testRepository(t)
+		store := Store{Repo: &repo}
+		binary := testBinary(t)
+		if _, err := store.Install(t.Context(), []string{"pre-commit"}, binary, true); err != nil {
+			t.Fatal(err)
+		}
+		state, err := store.open(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer state.close()
+		postPath := filepath.Join(state.hooks, "post-commit")
+		wrapper, err := os.ReadFile(postPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wrapperInfo, err := os.Lstat(postPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		postRecord := state.registry.Hooks["post-commit"]
+		updated := postRecord
+		updated.Configured = true
+		if err := state.applyPlan(hookPlan{updates: map[string]Record{"post-commit": updated}}, state.writeRegistry); err != nil {
+			t.Fatal(err)
+		}
+		afterWrapper, err := os.ReadFile(postPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		afterInfo, err := os.Lstat(postPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(wrapper, afterWrapper) || !os.SameFile(wrapperInfo, afterInfo) {
+			t.Fatal("role-only update rewrote the wrapper")
+		}
+		reloaded, err := readRegistry(state.registryPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := reloaded.Hooks["post-commit"]; got.Configured != true || got.Internal != true || !got.InstalledAt.Equal(postRecord.InstalledAt) || got.SHA256 != postRecord.SHA256 {
+			t.Fatalf("role-only update changed the record: %#v", got)
+		}
+	})
+}
+
+func assertNoPostCommit(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() == "post-commit" {
+			t.Fatalf("post-commit remains in %s", dir)
+		}
 	}
 }

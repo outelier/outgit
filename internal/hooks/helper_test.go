@@ -40,6 +40,11 @@ func TestHelperProcess(t *testing.T) {
 		case "executable":
 			exitOnError(executableCommand(args[1:]))
 			os.Exit(0)
+		case "env":
+			exitOnError(envCommand(args[1:]))
+			os.Exit(0)
+		case "signal":
+			terminateHelper()
 		}
 	}
 	exitOnError(recordFromEnvironment(args))
@@ -101,6 +106,17 @@ func record(path string, args []string, stdin io.Reader) error {
 		return err
 	}
 	return os.WriteFile(path+".stdin", input, 0o644)
+}
+
+func envCommand(args []string) error {
+	if len(args) < 2 {
+		return fmt.Errorf("env requires an output path and variable name")
+	}
+	value, ok := os.LookupEnv(args[1])
+	if !ok {
+		value = "<unset>"
+	}
+	return os.WriteFile(args[0], []byte(value), 0o644)
 }
 
 func failCommand(args []string) error {

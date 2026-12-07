@@ -23,7 +23,7 @@ func TestStatusSurfacesSupportedHookReadFailure(t *testing.T) {
 	skipIfPrivilegedReader(t)
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), false); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(repo.GitDir, "hooks", "pre-commit")
@@ -41,14 +41,14 @@ func TestStatusSurfacesSupportedHookReadFailure(t *testing.T) {
 	}
 }
 
-func TestStatusSurfacesCompanionHookReadFailure(t *testing.T) {
+func TestStatusSurfacesPostCommitHookReadFailure(t *testing.T) {
 	skipIfPrivilegedReader(t)
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.InstallCompanion(t.Context(), CompanionPostCommit, testBinary(t)); err != nil {
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(repo.GitDir, "hooks", string(CompanionPostCommit))
+	path := filepath.Join(repo.GitDir, "hooks", PostCommitHook)
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +84,14 @@ func TestStatusSurfacesInspectionFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("companion", func(t *testing.T) {
+	t.Run("post-commit", func(t *testing.T) {
 		repo, _ := testRepository(t)
 		store := Store{Repo: &repo}
-		if _, err := store.InstallCompanion(t.Context(), CompanionPostCommit, testBinary(t)); err != nil {
+		if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
 			t.Fatal(err)
 		}
 		replaceInspectionSnapshot(t, func(dir, name string, read bool) (fileSnapshot, error) {
-			if name == string(CompanionPostCommit) {
+			if name == PostCommitHook {
 				return fileSnapshot{}, errors.New("injected inspection failure")
 			}
 			return snapshot(dir, name, read)
@@ -114,16 +114,13 @@ func replaceInspectionSnapshot(t *testing.T, replacement func(string, string, bo
 	t.Cleanup(func() { snapshotHookFile = previous })
 }
 
-// TestStatusReportsDualOwnedHooksWithInternalCompanion guards the status view
-// used by path-limited Run on Staged: an owned ordinary hook and the owned
-// internal companion are reported together with the right Internal flags.
-func TestStatusReportsDualOwnedHooksWithInternalCompanion(t *testing.T) {
+// TestStatusReportsPostCommitRoles guards the status view used by
+// path-limited Run on Staged: one owned pre-commit wrapper and one owned
+// post-commit wrapper with the automatic cleanup role.
+func TestStatusReportsPostCommitRoles(t *testing.T) {
 	repo, _ := testRepository(t)
 	store := Store{Repo: &repo}
-	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.InstallCompanion(t.Context(), CompanionPostCommit, testBinary(t)); err != nil {
+	if _, err := store.Install(t.Context(), []string{"pre-commit"}, testBinary(t), true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,11 +131,11 @@ func TestStatusReportsDualOwnedHooksWithInternalCompanion(t *testing.T) {
 	if len(statuses) != 2 {
 		t.Fatalf("statuses = %#v, want exactly two owned hooks", statuses)
 	}
-	companion, ordinary := statuses[0], statuses[1]
-	if companion.Name != string(CompanionPostCommit) || companion.State != "owned" || !companion.Owned || !companion.Internal {
-		t.Fatalf("companion status = %#v", companion)
+	post, ordinary := statuses[0], statuses[1]
+	if post.Name != PostCommitHook || post.State != "owned" || !post.Owned || post.Configured || !post.Internal {
+		t.Fatalf("post-commit status = %#v", post)
 	}
-	if ordinary.Name != "pre-commit" || ordinary.State != "owned" || !ordinary.Owned || ordinary.Internal {
+	if ordinary.Name != "pre-commit" || ordinary.State != "owned" || !ordinary.Owned || !ordinary.Configured || ordinary.Internal {
 		t.Fatalf("ordinary status = %#v", ordinary)
 	}
 }

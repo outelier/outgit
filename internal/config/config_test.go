@@ -10,15 +10,68 @@ import (
 	"testing"
 )
 
-func TestIsHookNameAllowlist(t *testing.T) {
-	for _, name := range []string{"pre-commit", "commit-msg", "pre-push"} {
+func TestDocumentedHookNames(t *testing.T) {
+	want := []string{
+		"applypatch-msg",
+		"commit-msg",
+		"post-applypatch",
+		"post-checkout",
+		"post-commit",
+		"post-index-change",
+		"post-merge",
+		"post-rewrite",
+		"pre-applypatch",
+		"pre-auto-gc",
+		"pre-commit",
+		"pre-merge-commit",
+		"pre-push",
+		"pre-rebase",
+		"prepare-commit-msg",
+		"reference-transaction",
+	}
+	if got := SupportedHookNames(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("SupportedHookNames() = %v, want %v", got, want)
+	}
+
+	document := "version: 1\nhooks:\n"
+	for _, name := range want {
 		if !IsHookName(name) {
 			t.Errorf("IsHookName(%q) = false", name)
 		}
+		document += "  " + name + ": [[tool]]\n"
 	}
-	for _, name := range []string{"post-commit", "", "pre-commit/extra", "pre-Commit"} {
+	value, err := Decode([]byte(document), t.TempDir())
+	if err != nil {
+		t.Fatalf("Decode rejected documented hooks: %v", err)
+	}
+	if got := value.HookNames(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("HookNames() = %v, want %v", got, want)
+	}
+
+	for _, name := range []string{
+		"pre-receive",
+		"update",
+		"post-receive",
+		"post-update",
+		"push-to-checkout",
+		"proc-receive",
+		"fsmonitor-watchman",
+		"fsmonitor-watchmanv2",
+		"p4-changelist",
+		"p4-prepare-changelist",
+		"p4-post-changelist",
+		"p4-pre-submit",
+		"sendemail-validate",
+		"../pre-commit",
+		"PRE-COMMIT",
+		"pre_commit",
+		"unknown-hook",
+	} {
 		if IsHookName(name) {
 			t.Errorf("IsHookName(%q) = true", name)
+		}
+		if _, err := Decode([]byte("version: 1\nhooks:\n  "+name+": [[tool]]\n"), t.TempDir()); err == nil {
+			t.Errorf("Decode accepted hook name %q", name)
 		}
 	}
 }
@@ -310,7 +363,7 @@ func TestValidationRejectsMalformedValues(t *testing.T) {
 		{"missing commands", func(c *Config) { c.RunOnStaged.Tasks[0].Commands = nil }},
 		{"empty command", func(c *Config) { c.RunOnStaged.Tasks[0].Commands = [][]string{{}} }},
 		{"empty executable", func(c *Config) { c.RunOnStaged.Tasks[0].Commands = [][]string{{""}} }},
-		{"unknown hook", func(c *Config) { c.Hooks = Hooks{"post-commit": {{"tool"}}} }},
+		{"unknown hook", func(c *Config) { c.Hooks = Hooks{"fsmonitor-watchmanv2": {{"tool"}}} }},
 		{"empty hook command", func(c *Config) { c.Hooks = Hooks{"pre-push": {{}}} }},
 	}
 	for _, check := range checks {

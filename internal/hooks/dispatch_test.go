@@ -121,7 +121,7 @@ func TestInstalledWrapperForwardsArgsAndSkipsOnlyWithEnv(t *testing.T) {
 	}
 	repo, _ := testRepository(t)
 	shim := writeHelperShim(t)
-	if _, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, shim); err != nil {
+	if _, err := (Store{Repo: &repo}).Install(context.Background(), []string{"pre-commit"}, shim, false); err != nil {
 		t.Fatal(err)
 	}
 	wrapper := filepath.Join(repo.GitDir, "hooks", "pre-commit")
@@ -261,22 +261,20 @@ func TestHookRunPassthroughStreamsAndJSONStdoutIsEmpty(t *testing.T) {
 	})
 }
 
-func TestInternalCompanionDispatchRequiresTypedName(t *testing.T) {
+func TestPostCommitDispatchesAsAnOrdinaryConfiguredHook(t *testing.T) {
 	dir := t.TempDir()
-	argsFile := filepath.Join(dir, "companion.args")
+	argsFile := filepath.Join(dir, "post-commit.args")
 	cfg := config.Config{Version: 1, Hooks: config.Hooks{
 		"post-commit": {helperCommand("record", argsFile)},
 	}}
-	var usage *cli.UsageError
-	err := Dispatch(context.Background(), t.TempDir(), cfg, "post-commit", nil, nil, helperEnv(), "", cli.Streams{})
-	if !errors.As(err, &usage) {
-		t.Fatalf("Dispatch(post-commit) = %v, want *cli.UsageError", err)
+	if !config.IsHookName("post-commit") {
+		t.Fatal("post-commit must be a documented configured hook")
 	}
-	if config.IsHookName(string(CompanionPostCommit)) {
-		t.Fatalf("%q must not be an ordinary configured hook", CompanionPostCommit)
+	if err := Dispatch(context.Background(), t.TempDir(), cfg, "post-commit", nil, nil, helperEnv(), "", cli.Streams{}); err != nil {
+		t.Fatalf("Dispatch(post-commit) = %v", err)
 	}
-	if _, statErr := os.Stat(argsFile); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("internal companion dispatched from ordinary config: %v", statErr)
+	if _, statErr := os.Stat(argsFile); statErr != nil {
+		t.Fatalf("ordinary post-commit command did not run: %v", statErr)
 	}
 }
 
@@ -354,6 +352,148 @@ func copyTestExecutable(t *testing.T, dir, name string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestNativeHookDispatchSplicesStreamsAndStopsAtStatus(t *testing.T) {
+	t.Setenv(helperFlag, "1")
+
+	t.Run("splices arguments and forwards streams", func(t *testing.T) {
+		dir := t.TempDir()
+		first := filepath.Join(dir, "first.args")
+		second := filepath.Join(dir, "second.args")
+		cfg := config.Config{Version: 1, Hooks: config.Hooks{"pre-commit": {
+			helperCommand("record", first, "{args}"),
+			helperCommand("record", second, "{args}"),
+		}}}
+		args := []string{"", "--json", "a b; c", "é"}
+		stdin := []byte{0x00, 0x01, '\n', 0xff}
+		var out, errOut bytes.Buffer
+		status, err := DispatchNative(context.Background(), cfg, "pre-commit", args, "", cli.Streams{In: bytes.NewReader(stdin), Out: &out, Err: &errOut})
+		if err != nil || status != 0 {
+			t.Fatalf("DispatchNative() = %d, %v", status, err)
+		}
+		for i, path := range []string{first, second} {
+			if got := readLines(t, path); strings.Join(got, "\x00") != strings.Join(args, "\x00") {
+				t.Fatalf("%s args = %q, want %q", path, got, args)
+			}
+			want := stdin
+			if i == 1 {
+				// Native dispatch shares one stdin stream; the first child consumed it.
+				want = nil
+			}
+			if data := readFile(t, path+".stdin"); !bytes.Equal(data, want) {
+				t.Fatalf("%s stdin = %q, want %q", path, data, want)
+			}
+		}
+		if out.Len() != 0 || errOut.Len() != 0 {
+			t.Fatalf("unexpected output: stdout %q stderr %q", out.String(), errOut.String())
+		}
+	})
+
+	t.Run("stops at the first nonzero status", func(t *testing.T) {
+		dir := t.TempDir()
+		failed := filepath.Join(dir, "failed.marker")
+		notRun := filepath.Join(dir, "not-run.args")
+		cfg := config.Config{Version: 1, Hooks: config.Hooks{"pre-commit": {
+			helperCommand("fail", "47", failed),
+			helperCommand("record", notRun, "{args}"),
+		}}}
+		status, err := DispatchNative(context.Background(), cfg, "pre-commit", []string{"late"}, "", cli.Streams{})
+		if err != nil || status != 47 {
+			t.Fatalf("DispatchNative() = %d, %v, want 47", status, err)
+		}
+		if _, statErr := os.Stat(failed); statErr != nil {
+			t.Fatalf("first command did not run: %v", statErr)
+		}
+		if _, statErr := os.Stat(notRun); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("second command ran after failure: %v", statErr)
+		}
+	})
+
+	t.Run("launch failure is an error", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "missing-tool")
+		cfg := config.Config{Version: 1, Hooks: config.Hooks{"pre-commit": {{missing}}}}
+		status, err := DispatchNative(context.Background(), cfg, "pre-commit", nil, "", cli.Streams{})
+		if err == nil || status != 0 {
+			t.Fatalf("DispatchNative() = %d, %v, want a launch error", status, err)
+		}
+	})
+
+	t.Run("non-local hook names are usage errors", func(t *testing.T) {
+		for _, name := range []string{"../pre-commit", "pre-receive", "proc-receive", "fsmonitor-watchman", "p4-pre-submit"} {
+			status, err := DispatchNative(context.Background(), config.Config{Version: 1, Hooks: config.Hooks{}}, name, nil, "", cli.Streams{})
+			var usage *cli.UsageError
+			if !errors.As(err, &usage) || status != 0 {
+				t.Fatalf("DispatchNative(%q) = %d, %v, want a usage error", name, status, err)
+			}
+		}
+	})
+
+	t.Run("literal outgit uses the self binary", func(t *testing.T) {
+		decoyDir := t.TempDir()
+		dir := t.TempDir()
+		decoy := copyTestExecutable(t, decoyDir, "outgit")
+		self := copyTestExecutable(t, t.TempDir(), "self-outgit")
+		t.Setenv("PATH", decoyDir)
+		marker := filepath.Join(dir, "executable.record")
+		cfg := config.Config{Version: 1, Hooks: config.Hooks{"pre-commit": {{
+			"outgit", "-test.run=TestHelperProcess", "--", "executable", marker, "{args}",
+		}}}}
+		status, err := DispatchNative(context.Background(), cfg, "pre-commit", []string{"forwarded"}, self, cli.Streams{})
+		if err != nil || status != 0 {
+			t.Fatalf("DispatchNative() = %d, %v", status, err)
+		}
+		got := readLines(t, marker)
+		want := []string{self, "forwarded"}
+		if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+			t.Fatalf("executable record = %q, want %q", got, want)
+		}
+		if _, statErr := os.Stat(decoy); statErr != nil {
+			t.Fatalf("decoy binary disappeared: %v", statErr)
+		}
+	})
+}
+
+// TestDispatchNativeScopesThePreCommitContextMarker proves the marker reaches
+// only the direct literal Run on Staged child, not unrelated sibling commands,
+// and that the generated wrapper no longer exports it process-wide.
+func TestDispatchNativeScopesThePreCommitContextMarker(t *testing.T) {
+	t.Setenv("OUTGIT_INTERNAL_PRE_COMMIT", "stale")
+	if err := os.Unsetenv("OUTGIT_INTERNAL_PRE_COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(helperFlag, "1")
+	direct := filepath.Join(t.TempDir(), "direct")
+	sibling := filepath.Join(t.TempDir(), "sibling")
+	shim := writeMarkerShim(t, direct)
+	cfg := config.Config{Version: 1, Hooks: config.Hooks{"pre-commit": {
+		{"outgit", "run-on-staged"},
+		helperCommand("env", sibling, "OUTGIT_INTERNAL_PRE_COMMIT"),
+	}}}
+
+	status, err := DispatchNative(t.Context(), cfg, "pre-commit", nil, shim, cli.Streams{Out: io.Discard, Err: io.Discard})
+	if err != nil || status != 0 {
+		t.Fatalf("DispatchNative() = %d, %v", status, err)
+	}
+	if got := string(readFile(t, direct)); got != "1" {
+		t.Fatalf("direct Run on Staged marker = %q, want 1", got)
+	}
+	if got := string(readFile(t, sibling)); got != "<unset>" {
+		t.Fatalf("sibling marker = %q, want <unset>", got)
+	}
+	if wrapper := wrapperScript("/opt/outgit", "pre-commit"); bytes.Contains(wrapper, []byte("OUTGIT_INTERNAL_PRE_COMMIT")) {
+		t.Fatalf("wrapper still exports the marker: %q", wrapper)
+	}
+}
+
+func writeMarkerShim(t *testing.T, path string) string {
+	t.Helper()
+	shim := filepath.Join(t.TempDir(), "marker-shim")
+	script := "#!/bin/sh\nprintf '%s' \"${OUTGIT_INTERNAL_PRE_COMMIT-<unset>}\" > " + shellQuote(filepath.ToSlash(path)) + "\n"
+	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return shim
 }
 
 func writeHelperShim(t *testing.T) string {
