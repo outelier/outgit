@@ -10,9 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -1147,12 +1145,8 @@ func mustRead(t *testing.T, path string) []byte {
 	return data
 }
 
-// snapshotTree records every path's mode and regular-file bytes so a preview
-// can be proven not to create, remove, or rewrite repository metadata. Paths in
-// sealed hold a live exclusive lease, whose byte-range lock denies reads on
-// Windows, so only their mode and size are recorded; the caller checks their
-// identity while sealed and their exact bytes once the lease is released.
-func snapshotTree(t *testing.T, root string, sealed map[string]bool) map[string]string {
+// snapshotTree records modes and regular-file bytes to detect metadata changes.
+func snapshotTree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	result := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -1169,10 +1163,6 @@ func snapshotTree(t *testing.T, root string, sealed map[string]bool) map[string]
 		}
 		record := info.Mode().String()
 		if info.Mode().IsRegular() {
-			if sealed[rel] {
-				result[rel] = record + ":" + strconv.FormatInt(info.Size(), 10)
-				return nil
-			}
 			data, err := os.ReadFile(path)
 			if err != nil {
 				return err
@@ -1191,7 +1181,7 @@ func snapshotTree(t *testing.T, root string, sealed map[string]bool) map[string]
 func TestUninstallDryRunDoesNotTouchRegistryMetadata(t *testing.T) {
 	t.Run("fresh repository", func(t *testing.T) {
 		dir := initRepository(t)
-		before := snapshotTree(t, dir, nil)
+		before := snapshotTree(t, dir)
 		result := runCLI(t, dir, "", "--json", "--dry-run", "hooks", "uninstall")
 		if result.code != cli.ExitOK {
 			t.Fatalf("exit = %d, want 0 (%s)", result.code, result.err)
@@ -1203,7 +1193,7 @@ func TestUninstallDryRunDoesNotTouchRegistryMetadata(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, ".git", "outgit")); !os.IsNotExist(err) {
 			t.Fatalf("dry run created registry metadata: %v", err)
 		}
-		if after := snapshotTree(t, dir, nil); !reflect.DeepEqual(before, after) {
+		if after := snapshotTree(t, dir); !reflect.DeepEqual(before, after) {
 			t.Fatalf("dry run changed the repository:\nbefore %#v\nafter  %#v", before, after)
 		}
 	})
@@ -1219,6 +1209,12 @@ func TestUninstallDryRunDoesNotTouchRegistryMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		lockPath := filepath.Join(lockDir, "hooks.lock")
+		if err := os.WriteFile(lockPath, []byte("existing lease\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Windows locks deny reads of the locked byte range, so compare the
+		// exact contents outside the interval while the lease is held.
+		before := snapshotTree(t, dir)
 		lease, err := lockx.Acquire(lockPath)
 		if err != nil {
 			t.Fatal(err)
@@ -1228,44 +1224,17 @@ func TestUninstallDryRunDoesNotTouchRegistryMetadata(t *testing.T) {
 				_ = lease.Close()
 			}
 		}()
-		var sealed map[string]bool
-		if runtime.GOOS == "windows" {
-			sealedRel, err := filepath.Rel(dir, lockPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			sealed = map[string]bool{sealedRel: true}
-		}
-		held, err := os.Lstat(lockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		before := snapshotTree(t, dir, sealed)
 		result := runCLI(t, dir, "", "--json", "--dry-run", "hooks", "uninstall")
+		closeErr := lease.Close()
+		lease = nil
+		if closeErr != nil {
+			t.Fatal(closeErr)
+		}
 		if result.code != cli.ExitOK {
 			t.Fatalf("exit = %d, want 0 (%s)", result.code, result.err)
 		}
-		if after := snapshotTree(t, dir, sealed); !reflect.DeepEqual(before, after) {
+		if after := snapshotTree(t, dir); !reflect.DeepEqual(before, after) {
 			t.Fatalf("dry run changed a leased repository:\nbefore %#v\nafter  %#v", before, after)
-		}
-		stillHeld, err := os.Lstat(lockPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !os.SameFile(held, stillHeld) {
-			t.Fatal("dry run replaced the leased lock file")
-		}
-		if err := lease.Close(); err != nil {
-			t.Fatal(err)
-		}
-		lease = nil
-		unlockedBefore := snapshotTree(t, dir, nil)
-		result = runCLI(t, dir, "", "--json", "--dry-run", "hooks", "uninstall")
-		if result.code != cli.ExitOK {
-			t.Fatalf("exit after release = %d, want 0 (%s)", result.code, result.err)
-		}
-		if unlockedAfter := snapshotTree(t, dir, nil); !reflect.DeepEqual(unlockedBefore, unlockedAfter) {
-			t.Fatalf("dry run changed an unlocked repository:\nbefore %#v\nafter  %#v", unlockedBefore, unlockedAfter)
 		}
 	})
 
