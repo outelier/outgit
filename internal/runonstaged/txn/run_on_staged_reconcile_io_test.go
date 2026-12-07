@@ -164,8 +164,29 @@ func TestPreparePartialsFailureBranches(t *testing.T) {
 		}
 	})
 
+	t.Run("missing effective index", func(t *testing.T) {
+		txn, _ := startReconcileTransaction(t, "partials-missing-index")
+		_, err := txn.preparePartials(ctx, []string{"a.txt"}, nil, nil)
+		requirePlainFailure(t, err, "read index for unstaged diff")
+	})
+
+	t.Run("obstructed diff index", func(t *testing.T) {
+		txn, root := startReconcileTransaction(t, "partials-blocked-index")
+		writeTestFile(t, root, "a.txt", "staged\n")
+		stage(t, *txn.Repo, "a.txt")
+		if err := os.Mkdir(filepath.Join(txn.Dir, "diff-index"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		before := indexSnapshot(t, txn)
+		_, err := txn.preparePartials(ctx, []string{"a.txt"}, nil, nil)
+		requirePlainFailure(t, err, "copy index for unstaged diff")
+		requireIndexSHA(t, txn, before)
+	})
+
 	t.Run("canceled diff command", func(t *testing.T) {
-		txn, _ := startReconcileTransaction(t, "partials-canceled")
+		txn, root := startReconcileTransaction(t, "partials-canceled")
+		writeTestFile(t, root, "a.txt", "staged\n")
+		stage(t, *txn.Repo, "a.txt")
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
 		if _, err := txn.preparePartials(canceled, []string{"a.txt"}, nil, nil); err == nil {

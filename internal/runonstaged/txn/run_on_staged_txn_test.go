@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/outelier/core/gitx"
 	"github.com/outelier/core/lockx"
@@ -2328,9 +2329,13 @@ func TestRollbackPreservesMixedLineEndingsForNonPartial(t *testing.T) {
 	original := "a\r\nb\n"
 	writeTestFile(t, root, "a.txt", original)
 	stage(t, repo, "a.txt")
-	if diff := runGit(t, repo, "--literal-pathspecs", "diff", "--name-only", "--", "a.txt"); len(bytes.TrimSpace(diff)) != 0 {
-		t.Fatalf("fixture is unexpectedly partial: %q", diff)
+	// Force stale stat data without making an unstaged content change.
+	runGit(t, repo, "config", "diff.autoRefreshIndex", "true")
+	stamp := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(root, "a.txt"), stamp, stamp); err != nil {
+		t.Fatal(err)
 	}
+	before := fileSHA(t, repo.IndexPath)
 
 	txn, err := Begin(context.Background(), repo, "mixed-eol")
 	if err != nil {
@@ -2342,6 +2347,9 @@ func TestRollbackPreservesMixedLineEndingsForNonPartial(t *testing.T) {
 	}
 	if len(txn.partials) != 0 {
 		t.Fatalf("partials = %d, want 0 for a clean-but-converted path", len(txn.partials))
+	}
+	if got := fileSHA(t, repo.IndexPath); got != before {
+		t.Fatalf("preparation refreshed the effective index: %s -> %s", before, got)
 	}
 	if err := txn.StartTasks(context.Background()); err != nil {
 		t.Fatal(err)

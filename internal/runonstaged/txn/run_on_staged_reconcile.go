@@ -191,9 +191,19 @@ func (t *Transaction) preparePartials(ctx context.Context, matched []string, ent
 	if len(matched) == 0 {
 		return nil, nil
 	}
+	// Git diff can refresh stat data even with --no-optional-locks. Use a
+	// private index so it can still distinguish stat-only and content changes.
+	data, err := os.ReadFile(t.IndexPath)
+	if err != nil {
+		return nil, fmt.Errorf("read index for unstaged diff: %w", err)
+	}
+	diffIndex := filepath.Join(t.Dir, "diff-index")
+	if err := writeFileAtomic(diffIndex, data); err != nil {
+		return nil, fmt.Errorf("copy index for unstaged diff: %w", err)
+	}
 	argv := []string{"--literal-pathspecs", "diff", "--name-only", "-z", "--diff-filter=ACMR", "--"}
 	argv = append(argv, matched...)
-	output, err := t.git(ctx, nil, "", argv...)
+	output, err := t.git(ctx, nil, diffIndex, argv...)
 	if err != nil {
 		return nil, err
 	}
