@@ -44,7 +44,10 @@ func TestHelperProcess(t *testing.T) {
 			exitOnError(envCommand(args[1:]))
 			os.Exit(0)
 		case "signal":
-			terminateHelper()
+			process, err := os.FindProcess(os.Getpid())
+			exitOnError(err)
+			exitOnError(process.Kill())
+			os.Exit(97)
 		}
 	}
 	exitOnError(recordFromEnvironment(args))

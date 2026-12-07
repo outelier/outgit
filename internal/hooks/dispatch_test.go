@@ -465,7 +465,8 @@ func TestDispatchNativeScopesThePreCommitContextMarker(t *testing.T) {
 	t.Setenv(helperFlag, "1")
 	direct := filepath.Join(t.TempDir(), "direct")
 	sibling := filepath.Join(t.TempDir(), "sibling")
-	shim := writeMarkerShim(t, direct)
+	t.Setenv(runOnStagedMarkerEnv, direct)
+	shim := copyTestExecutable(t, t.TempDir(), "marker-shim")
 	cfg := config.Config{Version: 1, Hooks: config.Hooks{"pre-commit": {
 		{"outgit", "run-on-staged"},
 		helperCommand("env", sibling, "OUTGIT_INTERNAL_PRE_COMMIT"),
@@ -484,16 +485,6 @@ func TestDispatchNativeScopesThePreCommitContextMarker(t *testing.T) {
 	if wrapper := wrapperScript("/opt/outgit", "pre-commit"); bytes.Contains(wrapper, []byte("OUTGIT_INTERNAL_PRE_COMMIT")) {
 		t.Fatalf("wrapper still exports the marker: %q", wrapper)
 	}
-}
-
-func writeMarkerShim(t *testing.T, path string) string {
-	t.Helper()
-	shim := filepath.Join(t.TempDir(), "marker-shim")
-	script := "#!/bin/sh\nprintf '%s' \"${OUTGIT_INTERNAL_PRE_COMMIT-<unset>}\" > " + shellQuote(filepath.ToSlash(path)) + "\n"
-	if err := os.WriteFile(shim, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return shim
 }
 
 func writeHelperShim(t *testing.T) string {

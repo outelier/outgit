@@ -1032,6 +1032,10 @@ func TestHookMutationRollsBackRolesAndFiles(t *testing.T) {
 		if err := os.WriteFile(prePath, existing, 0o751); err != nil {
 			t.Fatal(err)
 		}
+		preInfo, err := os.Stat(prePath)
+		if err != nil {
+			t.Fatal(err)
+		}
 		foreign := []byte("foreign pre-push\n")
 		foreignPath := filepath.Join(dir, "pre-push")
 		if err := os.WriteFile(foreignPath, foreign, 0o755); err != nil {
@@ -1062,8 +1066,8 @@ func TestHookMutationRollsBackRolesAndFiles(t *testing.T) {
 			t.Fatalf("existing wrapper changed: %q, %v", got, err)
 		}
 		info, err := os.Stat(prePath)
-		if err != nil || (info.Mode().Perm() != 0o751 && info.Mode().Perm() != 0o755) {
-			t.Fatalf("existing wrapper mode = %v, %v", info, err)
+		if err != nil || info.Mode() != preInfo.Mode() {
+			t.Fatalf("existing wrapper mode = %v, %v; before %v", info, err, preInfo.Mode())
 		}
 		got, err = os.ReadFile(foreignPath)
 		if err != nil || !bytes.Equal(got, foreign) {

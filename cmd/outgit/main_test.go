@@ -515,7 +515,9 @@ func TestNativeHookHelper(t *testing.T) {
 		helperFail(nativeCountCommand(args[1:]))
 		os.Exit(0)
 	case "signal":
-		terminateWithSignal()
+		process, err := os.FindProcess(os.Getpid())
+		helperFail(err)
+		helperFail(process.Kill())
 		os.Exit(97)
 	case "code":
 		code, err := strconv.Atoi(args[1])
@@ -695,8 +697,8 @@ func TestNativeHookPreservesArgvEnvironmentStreamsAndExit(t *testing.T) {
 			"pre-commit": {nativeHelperCommand(helper, "signal")},
 		})
 		code, stdout, stderr := runInstalledHook(t, binary, dir, "pre-commit", nil)
-		if code != 128+15 {
-			t.Fatalf("exit = %d, want %d (stderr %q)", code, 128+15, stderr)
+		if code != 128+9 {
+			t.Fatalf("exit = %d, want %d (stderr %q)", code, 128+9, stderr)
 		}
 		if len(stdout) != 0 || len(stderr) != 0 {
 			t.Fatalf("stdout = %q, stderr = %q, want empty", stdout, stderr)
