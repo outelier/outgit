@@ -17,7 +17,7 @@ lint:
 coverage:
     go run "github.com/outelier/core/cmd/covergate@{{core_ref}}" collect --out coverage
 
-check: lint test coverage
+check: lint coverage
 
 audit:
     go mod verify

@@ -100,8 +100,6 @@ func (a *App) Run(ctx context.Context, inv cli.Invocation) error {
 		switch inv.Args[0] {
 		case "run-on-staged":
 			return a.runOnStaged(ctx, inv)
-		case "recover":
-			return runRecovery(ctx, inv)
 		}
 	}
 	if len(inv.Args) < 2 || inv.Args[0] != "hooks" {

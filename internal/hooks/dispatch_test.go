@@ -514,3 +514,23 @@ func readFile(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+func TestRecoveryDoesNotEnableAutomaticCleanup(t *testing.T) {
+	for _, args := range [][]string{
+		{"recover"},
+		{"--dry-run", "recover"},
+		{"--config", "recover", "--cwd=somewhere", "recover"},
+		{"--", "recover"},
+	} {
+		command := append([]string{"outgit", "run-on-staged"}, args...)
+		if IsDirectRunOnStaged(command) {
+			t.Errorf("recovery classified as a staged task run: %q", command)
+		}
+	}
+	for _, args := range [][]string{{"--scope", "recover"}, {"--"}} {
+		command := append([]string{"outgit", "run-on-staged"}, args...)
+		if !IsDirectRunOnStaged(command) {
+			t.Errorf("staged task run not recognized: %q", command)
+		}
+	}
+}

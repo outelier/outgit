@@ -24,6 +24,9 @@ type runOnStagedOptions struct {
 }
 
 func (a *App) runOnStaged(ctx context.Context, inv cli.Invocation) error {
+	if len(inv.Args) >= 2 && inv.Args[1] == "recover" {
+		return runRecovery(ctx, inv)
+	}
 	options, err := parseRunOnStaged(inv.Args[1:])
 	if err != nil {
 		return err

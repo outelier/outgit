@@ -105,11 +105,11 @@ run-on-staged:
 			}
 			journal := filepath.Join(root, ".git", "outgit", "run-on-staged", "journal.json")
 			evidence := read(journal)
-			out = run(0, binary, "recover", "--dry-run", "--json")
+			out = run(0, binary, "run-on-staged", "recover", "--dry-run", "--json")
 			if !bytes.Contains(out, []byte(`"state":"restored"`)) || !bytes.Equal(read(journal), evidence) || string(read(work)) != "formatted\n" {
 				t.Fatalf("unexpected dry run or mutation: %s", out)
 			}
-			out = run(0, binary, "recover", "--json")
+			out = run(0, binary, "run-on-staged", "recover", "--json")
 			if !bytes.Contains(out, []byte(`"state":"restored"`)) || string(read(work)) != "unformatted\n" {
 				t.Fatalf("recovery did not restore the worktree: %s", out)
 			}
@@ -125,7 +125,7 @@ run-on-staged:
 			if _, err := os.Stat(journal); !os.IsNotExist(err) {
 				t.Fatalf("transaction journal remains after recovery: %v", err)
 			}
-			if out := run(cli.ExitOK, binary, "recover", "--json"); !bytes.Contains(out, []byte(`"state":"none"`)) {
+			if out := run(cli.ExitOK, binary, "run-on-staged", "recover", "--json"); !bytes.Contains(out, []byte(`"state":"none"`)) {
 				t.Fatalf("second recovery = %s", out)
 			}
 		})

@@ -146,7 +146,7 @@ func Begin(ctx context.Context, repo gitx.Repository, id string) (*Transaction, 
 	}()
 
 	if _, err := os.Lstat(journalPath); err == nil {
-		return nil, recoveryf("an active journal exists at %s; run outgit recover before starting another transaction", journalPath)
+		return nil, recoveryf("an active journal exists at %s; run outgit run-on-staged recover before starting another transaction", journalPath)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}

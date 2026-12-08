@@ -105,5 +105,5 @@ func refuseStrandedTransactions(txnRoot string) error {
 		names = append(names, entry.Name())
 	}
 
-	return recoveryf("transaction directory %q contains stranded entries (%s) without a journal; run outgit recover", txnRoot, strings.Join(names, ", "))
+	return recoveryf("transaction directory %q contains stranded entries (%s) without a journal; run outgit run-on-staged recover", txnRoot, strings.Join(names, ", "))
 }

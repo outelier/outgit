@@ -182,7 +182,7 @@ func (a *App) runNativePostCommit(ctx context.Context, repository gitx.Repositor
 			return a.verifyPostCommitCleanup(ctx, store)
 		}); err != nil {
 			if streams.Err != nil {
-				_, _ = fmt.Fprintf(streams.Err, "outgit: post-commit cleanup failed: %v\npreserved transaction data is intact; run \"outgit recover\" before retrying\n", err)
+				_, _ = fmt.Fprintf(streams.Err, "outgit: post-commit cleanup failed: %v\npreserved transaction data is intact; run \"outgit run-on-staged recover\" before retrying\n", err)
 			}
 			return installedPostCommitFailure(streams, err)
 		}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/outelier/core/cli"
 	"github.com/outelier/core/execx"
@@ -22,9 +23,28 @@ const OutgitExecutable = "outgit"
 const RunOnStagedCommand = "run-on-staged"
 
 // IsDirectRunOnStaged reports whether command is the documented direct literal
-// Run on Staged invocation, not an arbitrary executable or shell script.
+// Run on Staged task invocation, not recovery or an indirect invocation.
 func IsDirectRunOnStaged(command []string) bool {
-	return len(command) >= 2 && command[0] == OutgitExecutable && command[1] == RunOnStagedCommand
+	if len(command) < 2 || command[0] != OutgitExecutable || command[1] != RunOnStagedCommand {
+		return false
+	}
+	// Core strips global flags before dispatch; look past them for the subcommand.
+	for i := 2; i < len(command); i++ {
+		switch arg := command[i]; arg {
+		case "recover":
+			return false
+		case "--":
+			return i+1 == len(command) || command[i+1] != "recover"
+		case "--cwd", "--config":
+			i++
+		case "--dry-run", "--verbose", "--quiet", "--json", "--no-color", "--help", "--version":
+		default:
+			if !strings.HasPrefix(arg, "--cwd=") && !strings.HasPrefix(arg, "--config=") {
+				return true
+			}
+		}
+	}
+	return true
 }
 
 // Dispatch runs the commands configured for an ordinary Git hook. It loads no

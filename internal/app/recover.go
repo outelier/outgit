@@ -11,8 +11,8 @@ import (
 )
 
 func runRecovery(ctx context.Context, inv cli.Invocation) error {
-	if len(inv.Args) != 1 {
-		return &cli.UsageError{Err: errors.New("recover does not accept arguments")}
+	if len(inv.Args) != 2 {
+		return &cli.UsageError{Err: errors.New("run-on-staged recover does not accept arguments")}
 	}
 	repo, err := gitx.Discover(ctx, inv.CWD)
 	if err != nil {

@@ -117,7 +117,7 @@ func TestBinaryRecoverJSONPreservesRefusal(t *testing.T) {
 	if err := os.WriteFile(journal, []byte(evidence), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, stdout, stderr := runBinary(t, buildTestBinary(t), dir, "recover", "--dry-run", "--json")
+	code, stdout, stderr := runBinary(t, buildTestBinary(t), dir, "run-on-staged", "recover", "--dry-run", "--json")
 	if code != cli.ExitRecovery || !strings.Contains(stderr, "unsupported journal phase") {
 		t.Fatalf("recover exit = %d, stderr = %q", code, stderr)
 	}
@@ -305,7 +305,7 @@ func TestBinaryRunOnStagedRecoveryExitHasNoStdout(t *testing.T) {
 	if stdout != "" {
 		t.Fatalf("preflight emitted stdout: %q", stdout)
 	}
-	if !strings.Contains(stderr, "active journal") {
+	if !strings.Contains(stderr, "active journal") || !strings.Contains(stderr, "run outgit run-on-staged recover") {
 		t.Fatalf("stderr = %q", stderr)
 	}
 	if data, err := os.ReadFile(journal); err != nil || string(data) != "{\"schema_version\":1}\n" {

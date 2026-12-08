@@ -51,7 +51,7 @@ type commandOutput struct {
 }
 
 func (c *commandOutput) Run(ctx context.Context, inv cli.Invocation) error {
-	if inv.JSON && len(inv.Args) > 0 && (inv.Args[0] == "run-on-staged" || inv.Args[0] == "recover") {
+	if inv.JSON && len(inv.Args) > 0 && inv.Args[0] == "run-on-staged" {
 		c.streamed = true
 		var output bytes.Buffer
 		inv.Streams.Out = &output
