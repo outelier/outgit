@@ -83,6 +83,11 @@ func TestBinaryHookRunJSONEmitsNoStdout(t *testing.T) {
 	if output, err := cmd.Output(); err != nil || string(output) != "{\"schema_version\":1,\"hooks\":[]}\n" {
 		t.Fatalf("hooks status: %v, stdout = %q", err, output)
 	}
+	writeHookConfig(t, dir, "    - [git, nonexistent-outgit-hook-test-command]\n")
+	code, out, diagnostics := runBinary(t, binary, dir, "--json", "hooks", "run", "pre-commit")
+	if code != cli.ExitError || out != "" || !strings.Contains(diagnostics, "command exited with status") {
+		t.Fatalf("failed hooks run: exit=%d stdout=%q stderr=%q", code, out, diagnostics)
+	}
 }
 
 func TestBinaryWrapperForwardsCoreFlagSpellingsLiterally(t *testing.T) {
@@ -284,7 +289,7 @@ func TestBinaryRunOnStagedJSONKeepsSummaryWhenPrepareRefuses(t *testing.T) {
 	assertNoRunOnStagedState(t, dir)
 }
 
-func TestBinaryRunOnStagedRecoveryExitHasNoStdout(t *testing.T) {
+func TestBinaryRunOnStagedPreflightReturnsJSONError(t *testing.T) {
 	dir := t.TempDir()
 	gitCommand(t, dir, "init", "--quiet")
 	writeBinaryFile(t, dir, "a.txt", "a\n")
@@ -302,8 +307,8 @@ func TestBinaryRunOnStagedRecoveryExitHasNoStdout(t *testing.T) {
 	if code != 3 {
 		t.Fatalf("exit = %d, want 3, stderr = %q", code, stderr)
 	}
-	if stdout != "" {
-		t.Fatalf("preflight emitted stdout: %q", stdout)
+	if stdout != `{"schema_version":1,"error":{"kind":"recovery_required","message":"recovery required"}}`+"\n" {
+		t.Fatalf("preflight stdout: %q", stdout)
 	}
 	if !strings.Contains(stderr, "active journal") || !strings.Contains(stderr, "run outgit run-on-staged recover") {
 		t.Fatalf("stderr = %q", stderr)
@@ -943,4 +948,27 @@ func runInstalledHook(t *testing.T, binary, dir, name string, stdin []byte, args
 		t.Fatal(err)
 	}
 	return 0, stdout.Bytes(), stderr.Bytes()
+}
+
+func TestBinaryJSONErrorsBeforeResult(t *testing.T) {
+	dir := t.TempDir()
+	binary := buildTestBinary(t)
+	for _, tc := range []struct {
+		name string
+		args []string
+		code int
+		want string
+	}{
+		{"malformed global flag", []string{"--cwd", "--json"}, cli.ExitUsage, `{"schema_version":1,"error":{"kind":"usage","message":"invalid command usage"}}` + "\n"},
+		{"invalid working directory", []string{"--json", "--cwd", filepath.Join(dir, "missing"), "run-on-staged"}, cli.ExitUsage, `{"schema_version":1,"error":{"kind":"usage","message":"invalid command usage"}}` + "\n"},
+		{"repository discovery", []string{"run-on-staged", "recover", "--json"}, cli.ExitError, `{"schema_version":1,"error":{"kind":"operational","message":"command failed"}}` + "\n"},
+		{"end of global flags", []string{"--", "--json"}, cli.ExitUsage, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := runBinary(t, binary, dir, tc.args...)
+			if code != tc.code || stdout != tc.want || stderr == "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q; want exit=%d stdout=%q", code, stdout, stderr, tc.code, tc.want)
+			}
+		})
+	}
 }

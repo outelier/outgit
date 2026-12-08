@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/outelier/core/cli"
 	"github.com/outelier/outgit/internal/app"
@@ -21,12 +23,50 @@ func main() {
 			Err: os.Stderr,
 		}))
 	}
-	product := &commandOutput{App: app.New(version), stdout: os.Stdout}
-	os.Exit(cli.Run(context.Background(), os.Args[1:], cli.Streams{
-		In:  os.Stdin,
-		Out: product,
-		Err: os.Stderr,
-	}, product))
+	os.Exit(runCommand(context.Background(), os.Args[1:], cli.Streams{
+		In: os.Stdin, Out: os.Stdout, Err: os.Stderr,
+	}, app.New(version)))
+}
+
+func runCommand(ctx context.Context, args []string, streams cli.Streams, app cli.App) int {
+	product := &commandOutput{App: app, stdout: streams.Out}
+	streams.Out = product
+	// Only detect the output flag here. Core still owns all parsing and dispatch.
+	global := args
+	if end := slices.Index(args, "--"); end >= 0 {
+		global = args[:end]
+	}
+	if !slices.Contains(global, "--json") {
+		return cli.Run(ctx, args, streams, product)
+	}
+	stdout := product.stdout
+	var result bytes.Buffer
+	product.stdout = &result
+	code := cli.Run(ctx, args, streams, product)
+	if result.Len() != 0 {
+		_, _ = stdout.Write(result.Bytes())
+	} else if code != cli.ExitOK && !product.hookStream {
+		writeJSONError(stdout, code)
+	}
+	return code
+}
+
+func writeJSONError(out io.Writer, code int) {
+	kind, message := "operational", "command failed"
+	switch code {
+	case cli.ExitUsage:
+		kind, message = "usage", "invalid command usage"
+	case cli.ExitRecovery:
+		kind, message = "recovery_required", "recovery required"
+	}
+	type detail struct {
+		Kind    string `json:"kind"`
+		Message string `json:"message"`
+	}
+	_ = json.NewEncoder(out).Encode(struct {
+		SchemaVersion int    `json:"schema_version"`
+		Error         detail `json:"error"`
+	}{SchemaVersion: 1, Error: detail{Kind: kind, Message: message}})
 }
 
 // installedHookInvocation recognizes only the exact wrapper prefix. There is no
@@ -46,8 +86,9 @@ func installedHookInvocation(args []string) (string, []string, bool) {
 // Dispatch is a stream-only command; suppress that envelope without re-parsing flags.
 type commandOutput struct {
 	cli.App
-	stdout   io.Writer
-	streamed bool
+	stdout     io.Writer
+	streamed   bool
+	hookStream bool
 }
 
 func (c *commandOutput) Run(ctx context.Context, inv cli.Invocation) error {
@@ -64,7 +105,8 @@ func (c *commandOutput) Run(ctx context.Context, inv cli.Invocation) error {
 		}
 		return err
 	}
-	c.streamed = inv.JSON && len(inv.Args) >= 2 && inv.Args[0] == "hooks" && inv.Args[1] == "run"
+	c.hookStream = inv.JSON && len(inv.Args) >= 2 && inv.Args[0] == "hooks" && inv.Args[1] == "run"
+	c.streamed = c.hookStream
 	return c.App.Run(ctx, inv)
 }
 
